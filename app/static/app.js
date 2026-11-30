@@ -1,216 +1,365 @@
+const FUSO = 'America/Sao_Paulo';
 const DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 let dispositivos = [];
+let rotinas = [];
+let carregadoEm = 0;
+const ocupados = new Set(); // "id|dp" com comando em andamento
 
-const $ = (sel) => document.querySelector(sel);
+const COR = {
+    ok: 'bg-emerald-900/60 text-emerald-300', aviso: 'bg-yellow-900/60 text-yellow-300',
+    erro: 'bg-red-900/60 text-red-300', info: 'bg-blue-900/60 text-blue-300', neutro: 'bg-gray-700/60 text-gray-300',
+};
+const selo = (nivel, texto, tit = '') =>
+    `<span class="inline-block whitespace-nowrap text-xs font-semibold px-2 py-0.5 rounded ${COR[nivel]}" title="${esc(tit || texto)}">${esc(texto)}</span>`;
 
-function el(tag, attrs = {}, ...filhos) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v);
-  }
-  for (const f of filhos.flat()) if (f !== null && f !== undefined) e.append(f);
-  return e;
+function toast(msg, ok = true) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = `fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm font-semibold shadow-lg ${ok ? 'bg-emerald-600' : 'bg-red-600'}`;
+    clearTimeout(t._t);
+    t._t = setTimeout(() => t.classList.add('hidden'), 3000);
+}
+
+function aviso(msg) {
+    $('aviso').textContent = msg || '';
+    $('aviso').classList.toggle('hidden', !msg);
 }
 
 async function api(metodo, url, corpo) {
-  const r = await fetch(url, {
-    method: metodo,
-    headers: corpo ? { 'Content-Type': 'application/json' } : {},
-    body: corpo ? JSON.stringify(corpo) : undefined,
-  });
-  const dados = r.status === 204 ? null : await r.json().catch(() => null);
-  if (!r.ok) throw new Error((dados && dados.erro) || `erro ${r.status}`);
-  return dados;
+    const r = await fetch(url, {
+        method: metodo,
+        headers: corpo ? { 'Content-Type': 'application/json' } : {},
+        body: corpo ? JSON.stringify(corpo) : undefined,
+    });
+    const dados = r.status === 204 ? null : await r.json().catch(() => null);
+    if (!r.ok) throw new Error((dados && dados.erro) || `erro ${r.status}`);
+    return dados;
 }
 
-function aviso(msg, ruim = false) {
-  const a = $('#aviso');
-  a.hidden = !msg;
-  a.textContent = msg || '';
-  a.className = 'aviso' + (ruim ? ' ruim' : '');
+// ---------- Topo ----------
+function relogio() {
+    const agora = new Date();
+    const h = Number(agora.toLocaleString('en-US', { timeZone: FUSO, hour: 'numeric', hour12: false }));
+    const oi = h < 5 ? 'Boa madrugada' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+    const data = agora.toLocaleDateString('pt-BR', { timeZone: FUSO, weekday: 'long', day: 'numeric', month: 'long' });
+    $('saudacao').textContent = `${oi} · ${data}`;
+    $('relogio').textContent = agora.toLocaleTimeString('pt-BR', { timeZone: FUSO, hour: '2-digit', minute: '2-digit' });
+    if (carregadoEm) {
+        const s = Math.round((Date.now() - carregadoEm) / 1000);
+        $('atualizado').textContent = s < 5 ? 'Atualizado agora' : `Atualizado há ${s}s`;
+    }
 }
 
-function cartaoDispositivo(d) {
-  const est = d.estado || { online: false, canais: {} };
-  const canais = d.canais.map((c) => {
+function statusGeral() {
+    const el = $('status-geral');
+    const total = dispositivos.length;
+    const on = dispositivos.filter((d) => d.estado && d.estado.online).length;
+    const acesas = dispositivos.reduce((n, d) => n + Object.values((d.estado || {}).canais || {}).filter((v) => v === true).length, 0);
+    const cls = !total ? 'border-gray-700 text-gray-400' : on === total
+        ? 'border-emerald-500/40 bg-emerald-900/30 text-emerald-300'
+        : 'border-yellow-500/40 bg-yellow-900/30 text-yellow-300';
+    el.className = `text-sm font-semibold px-3 py-1.5 rounded-full border cursor-default ${cls}`;
+    el.textContent = total ? `${on}/${total} online · ${acesas} acesa${acesas === 1 ? '' : 's'}` : 'sem dispositivos';
+}
+
+// ---------- Abas ----------
+function abrirAba(nome) {
+    if (!['dispositivos', 'rotinas'].includes(nome)) nome = 'dispositivos';
+    document.querySelectorAll('.painel').forEach((p) => p.classList.toggle('hidden', p.id !== `aba-${nome}`));
+    document.querySelectorAll('.aba').forEach((b) => {
+        const ativa = b.dataset.aba === nome;
+        b.className = `aba px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors ${ativa ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-700 hover:text-white'}`;
+    });
+    if (location.hash !== `#${nome}`) history.replaceState(null, '', `#${nome}`);
+}
+
+// ---------- Dispositivos ----------
+const ICONE = { kg: '🔌', cz: '🔌', pc: '🔌', dj: '💡', dd: '💡', tdq: '🔌' };
+
+function botaoCanal(d, c) {
+    const est = d.estado || { online: false, canais: {} };
     const ligado = est.canais[c.dp] === true;
-    const btn = el('button', {
-      class: 'canal' + (ligado ? ' ligado' : ''),
-      disabled: est.online ? null : 'disabled',
-      title: 'Ligar/desligar',
-      onclick: async () => {
-        btn.disabled = true;
-        try {
-          const novo = await api('POST', `/api/dispositivos/${d.id}/canais/${c.dp}`, { ligado: !ligado });
-          d.estado = novo;
-          aviso('');
-        } catch (e) {
-          aviso(`${d.nome}: ${e.message}`, true);
-        }
-        renderDispositivos();
-      },
-    },
-    el('span', { class: 'canal-nome' }, c.nome),
-    el('span', { class: 'estado' }, est.online ? (ligado ? 'ligado' : 'desligado') : '—'));
-    return btn;
-  });
+    const chave = `${d.id}|${c.dp}`;
+    const ocupado = ocupados.has(chave);
+    const base = 'canal w-full flex items-center gap-3 p-3 rounded-lg border text-left transition-all';
+    const cls = !est.online
+        ? 'border-gray-700/50 bg-gray-900/40 text-gray-500 cursor-not-allowed'
+        : ligado
+            ? 'border-amber-400/60 bg-amber-400/15 text-amber-100 shadow-lg shadow-amber-500/10 hover:border-amber-300'
+            : 'border-gray-700 bg-gray-900 text-gray-300 hover:border-blue-500 hover:text-blue-300';
+    return `<button data-dev="${esc(d.id)}" data-dp="${esc(c.dp)}" data-ligado="${ligado}" ${est.online && !ocupado ? '' : 'disabled'}
+        class="${base} ${cls} ${ocupado ? 'pulsar' : ''}" title="${ligado ? 'Desligar' : 'Ligar'}">
+        <span class="text-xl ${ligado ? '' : 'grayscale opacity-50'}">💡</span>
+        <span class="flex-1 font-medium truncate">${esc(c.nome)}</span>
+        <span class="relative w-10 h-5 rounded-full shrink-0 transition-colors ${ligado ? 'bg-amber-400' : 'bg-gray-700'}">
+            <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${ligado ? 'left-5' : 'left-0.5'}"></span>
+        </span>
+    </button>`;
+}
 
-  const detalhe = est.online
-    ? `${d.ip} · v${d.versao}`
-    : el('span', { class: 'erro' }, est.erro || 'fora do ar');
-
-  return el('div', { class: 'cartao' },
-    el('div', { class: 'disp-topo' },
-      el('span', { class: 'ponto ' + (est.online ? 'on' : 'off') }),
-      el('span', { class: 'disp-nome', title: d.produto || '' }, d.nome),
-      el('button', { class: 'lapis', title: 'Renomear', onclick: () => renomear(d) }, '✎')),
-    el('div', { class: 'canais' }, canais.length ? canais : el('p', { class: 'vazio' }, 'Sem botões reconhecidos')),
-    el('div', { class: 'detalhe' }, detalhe));
+function cartao(d) {
+    const est = d.estado || { online: false, canais: {}, erro: 'sem leitura' };
+    const status = est.online ? selo('ok', 'online') : selo('erro', 'offline', est.erro || '');
+    const canais = d.canais.length
+        ? d.canais.map((c) => botaoCanal(d, c)).join('')
+        : '<p class="text-sm text-gray-500">Nenhum botão reconhecido.</p>';
+    return `<div class="flex flex-col gap-3 bg-gray-800 p-4 rounded-xl border ${est.online ? 'border-gray-700' : 'border-red-500/30'}">
+        <div class="flex items-center gap-3">
+            <div class="text-2xl bg-gray-900 w-12 h-12 shrink-0 flex items-center justify-center rounded-lg border border-gray-700">${ICONE[d.categoria] || '🏠'}</div>
+            <div class="min-w-0 flex-1">
+                <h3 class="font-semibold text-gray-100 truncate" title="${esc(d.produto || '')}">${esc(d.nome)}</h3>
+                <p class="text-xs text-gray-500 truncate">${est.online ? `${esc(d.ip)} · v${esc(d.versao)}` : esc(est.erro || 'sem resposta')}</p>
+            </div>
+            ${status}
+            <button class="btn-mini" data-renomear="${esc(d.id)}" title="Renomear">✎</button>
+        </div>
+        <div class="flex flex-col gap-2">${canais}</div>
+    </div>`;
 }
 
 function renderDispositivos() {
-  const grade = $('#dispositivos');
-  grade.replaceChildren(...(dispositivos.length
-    ? dispositivos.map(cartaoDispositivo)
-    : [el('p', { class: 'vazio' }, 'Nenhum dispositivo. Use "Sincronizar nuvem".')]));
-  preencherAlvos();
+    $('dispositivos').innerHTML = dispositivos.length
+        ? dispositivos.map(cartao).join('')
+        : `<div class="sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-10 rounded-xl border border-dashed border-gray-700">
+               Nenhum dispositivo. Clique em <b>☁ Sincronizar nuvem</b>.</div>`;
+    statusGeral();
 }
 
 async function carregarDispositivos() {
-  try {
-    const r = await api('GET', '/api/dispositivos');
-    dispositivos = r.dispositivos;
-    if (!r.nuvem_configurada) aviso('Credenciais da Tuya não configuradas no .env.', true);
+    try {
+        const r = await api('GET', '/api/dispositivos');
+        dispositivos = r.dispositivos;
+        carregadoEm = Date.now();
+        aviso(r.nuvem_configurada ? '' : 'Credenciais da Tuya não configuradas no .env: a sincronização com a nuvem não vai funcionar.');
+        renderDispositivos();
+        renderRotinas();
+        relogio();
+    } catch (e) {
+        aviso(`Não deu para carregar os dispositivos: ${e.message}`);
+    }
+}
+
+$('dispositivos').addEventListener('click', async (ev) => {
+    const ren = ev.target.closest('[data-renomear]');
+    if (ren) return abrirRenomear(ren.dataset.renomear);
+    const b = ev.target.closest('button.canal');
+    if (!b || b.disabled) return;
+    const d = dispositivos.find((x) => x.id === b.dataset.dev);
+    const chave = `${b.dataset.dev}|${b.dataset.dp}`;
+    ocupados.add(chave);
     renderDispositivos();
-  } catch (e) {
-    aviso(`Não deu para carregar os dispositivos: ${e.message}`, true);
-  }
+    try {
+        d.estado = await api('POST', `/api/dispositivos/${d.id}/canais/${b.dataset.dp}`, { ligado: b.dataset.ligado !== 'true' });
+    } catch (e) {
+        toast(`${d.nome}: ${e.message}`, false);
+    }
+    ocupados.delete(chave);
+    renderDispositivos();
+});
+
+// ---------- Renomear ----------
+let renomeando = null;
+
+function abrirRenomear(id) {
+    renomeando = dispositivos.find((d) => d.id === id);
+    if (!renomeando) return;
+    const f = $('form-nome');
+    f.nome.value = renomeando.nome;
+    $('nomes-canais').innerHTML = renomeando.canais.map((c, i) =>
+        `<label class="block text-sm text-gray-400">Botão ${i + 1}<input data-dp="${esc(c.dp)}" maxlength="60" class="campo mt-1" value="${esc(c.nome)}"></label>`).join('');
+    $('nome-nuvem').textContent = `Nome no app: ${renomeando.nome_nuvem} · ${renomeando.produto || ''}`;
+    $('modal-nome').classList.remove('hidden');
+    f.nome.focus();
 }
 
-async function renomear(d) {
-  const nome = prompt('Nome do dispositivo:', d.nome);
-  if (nome === null) return;
-  const canais = {};
-  for (const c of d.canais) {
-    const n = prompt(`Nome do botão "${c.nome}":`, c.nome);
-    if (n === null) return;
-    canais[c.dp] = n;
-  }
-  try {
-    await api('PATCH', `/api/dispositivos/${d.id}`, { nome, canais });
-    await carregarDispositivos();
-    await carregarRegras();
-  } catch (e) {
-    aviso(e.message, true);
-  }
-}
+$('form-nome').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const canais = {};
+    $('nomes-canais').querySelectorAll('input').forEach((i) => { canais[i.dataset.dp] = i.value; });
+    try {
+        await api('PATCH', `/api/dispositivos/${renomeando.id}`, { nome: ev.target.nome.value, canais });
+        $('modal-nome').classList.add('hidden');
+        toast('Nome salvo');
+        carregarDispositivos();
+    } catch (e) {
+        toast(e.message, false);
+    }
+});
+$('nome-cancelar').addEventListener('click', () => $('modal-nome').classList.add('hidden'));
 
-// automação
-
+// ---------- Rotinas ----------
 function nomeAlvo(devId, dp) {
-  const d = dispositivos.find((x) => x.id === devId);
-  if (!d) return 'dispositivo removido';
-  const c = d.canais.find((x) => x.dp === dp);
-  return `${d.nome} · ${c ? c.nome : 'botão ' + dp}`;
-}
-
-function preencherAlvos() {
-  const sel = $('#form-regra select[name=alvo]');
-  const atual = sel.value;
-  sel.replaceChildren(...dispositivos.flatMap((d) =>
-    d.canais.map((c) => el('option', { value: `${d.id}|${c.dp}` }, `${d.nome} · ${c.nome}`))));
-  if (atual) sel.value = atual;
+    const d = dispositivos.find((x) => x.id === devId);
+    if (!d) return 'dispositivo removido';
+    const c = d.canais.find((x) => x.dp === dp);
+    return `${d.nome} · ${c ? c.nome : 'botão ' + dp}`;
 }
 
 function textoDias(dias) {
-  if (dias.length === 7) return 'todo dia';
-  if (dias.join() === '0,1,2,3,4') return 'seg a sex';
-  if (dias.join() === '5,6') return 'fim de semana';
-  return dias.map((i) => DIAS[i]).join(', ');
+    const j = dias.join();
+    if (dias.length === 7) return 'todo dia';
+    if (j === '0,1,2,3,4') return 'seg a sex';
+    if (j === '5,6') return 'fim de semana';
+    return dias.map((i) => DIAS[i]).join(', ');
 }
 
-function linhaRegra(r) {
-  const ultima = r.ultima
-    ? el('span', { class: r.ultima.ok ? 'detalhe' : 'detalhe erro' },
-      `última: ${r.ultima.em.replace('T', ' ')} ${r.ultima.ok ? 'ok' : '— ' + r.ultima.erro}`)
-    : null;
-  return el('div', { class: 'cartao regra' + (r.ativa ? '' : ' inativa') },
-    el('span', { class: 'regra-hora' }, r.hora),
-    el('span', { class: 'regra-texto' },
-      `${r.nome ? r.nome + ': ' : ''}${r.acao} ${nomeAlvo(r.dispositivo, r.dp)} (${textoDias(r.dias)})`,
-      ultima ? el('br') : null, ultima),
-    el('button', { class: 'sec', onclick: () => alterarRegra(r.id, { ativa: !r.ativa }) }, r.ativa ? 'Pausar' : 'Ativar'),
-    el('button', { class: 'sec', title: 'Executar agora', onclick: () => executarRegra(r.id) }, 'Testar'),
-    el('button', { class: 'sec', onclick: () => apagarRegra(r.id) }, 'Apagar'));
+function linhaRotina(r) {
+    const ult = r.ultima;
+    const resultado = ult
+        ? (ult.ok ? selo('ok', `ok ${ult.em.slice(5, 16).replace('T', ' ')}`)
+            : selo('erro', `falhou ${ult.em.slice(5, 16).replace('T', ' ')}`, ult.erro))
+        : '';
+    return `<div class="flex flex-wrap items-center gap-4 bg-gray-800 p-4 rounded-xl border border-gray-700 ${r.ativa ? '' : 'opacity-50'}">
+        <div class="text-2xl font-semibold tabular-nums w-20">${esc(r.hora)}</div>
+        <div class="min-w-0 flex-1">
+            <div class="font-semibold truncate">${esc(r.nome || nomeAlvo(r.dispositivo, r.dp))}</div>
+            <div class="text-sm text-gray-400 truncate">
+                ${r.acao === 'ligar' ? selo('info', 'ligar') : selo('neutro', 'desligar')}
+                ${r.nome ? esc(nomeAlvo(r.dispositivo, r.dp)) + ' · ' : ''}${esc(textoDias(r.dias))}
+            </div>
+        </div>
+        ${resultado}
+        ${r.ativa ? '' : selo('aviso', 'pausada')}
+        <div class="flex gap-1.5">
+            <button class="btn-mini" data-acao="pausar" data-id="${esc(r.id)}" title="${r.ativa ? 'Pausar' : 'Ativar'}">${r.ativa ? '⏸' : '▶'}</button>
+            <button class="btn-mini" data-acao="executar" data-id="${esc(r.id)}" title="Executar agora">⚡</button>
+            <button class="btn-mini" data-acao="editar" data-id="${esc(r.id)}" title="Editar">✎</button>
+            <button class="btn-mini hover:!border-red-500 hover:!text-red-300" data-acao="apagar" data-id="${esc(r.id)}" title="Apagar">✕</button>
+        </div>
+    </div>`;
 }
 
-async function carregarRegras() {
-  try {
-    const { regras } = await api('GET', '/api/regras');
-    regras.sort((a, b) => a.hora.localeCompare(b.hora));
-    $('#regras').replaceChildren(...(regras.length
-      ? regras.map(linhaRegra)
-      : [el('p', { class: 'vazio' }, 'Nenhuma regra.')]));
-  } catch (e) {
-    aviso(`Não deu para carregar as regras: ${e.message}`, true);
-  }
+function renderRotinas() {
+    $('qtd-rotinas').textContent = rotinas.length ? `(${rotinas.length})` : '';
+    $('rotinas').innerHTML = rotinas.length
+        ? rotinas.map(linhaRotina).join('')
+        : `<div class="text-center text-gray-500 py-10 rounded-xl border border-dashed border-gray-700">
+               Nenhuma rotina. Crie uma para ligar ou desligar uma luz num horário.</div>`;
 }
 
-async function alterarRegra(id, mudanca) {
-  try { await api('PUT', `/api/regras/${id}`, mudanca); } catch (e) { aviso(e.message, true); }
-  carregarRegras();
+async function carregarRotinas() {
+    try {
+        rotinas = (await api('GET', '/api/regras')).regras.sort((a, b) => a.hora.localeCompare(b.hora));
+        renderRotinas();
+    } catch (e) {
+        aviso(`Não deu para carregar as rotinas: ${e.message}`);
+    }
 }
 
-async function executarRegra(id) {
-  try {
-    const r = await api('POST', `/api/regras/${id}/executar`);
-    aviso(r.ok ? 'Regra executada.' : `Falhou: ${r.erro}`, !r.ok);
-  } catch (e) { aviso(e.message, true); }
-  carregarRegras();
-  carregarDispositivos();
-}
-
-async function apagarRegra(id) {
-  if (!confirm('Apagar esta regra?')) return;
-  try { await api('DELETE', `/api/regras/${id}`); } catch (e) { aviso(e.message, true); }
-  carregarRegras();
-}
-
-$('#form-regra').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const f = ev.target;
-  const [dispositivo, dp] = (f.alvo.value || '|').split('|');
-  const dias = [...f.querySelectorAll('.dias input:checked')].map((i) => Number(i.value));
-  try {
-    await api('POST', '/api/regras', {
-      nome: f.nome.value, dispositivo, dp, acao: f.acao.value, hora: f.hora.value, dias,
-    });
-    f.nome.value = '';
-    aviso('');
-    carregarRegras();
-  } catch (e) {
-    aviso(e.message, true);
-  }
+$('rotinas').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-acao]');
+    if (!b) return;
+    const r = rotinas.find((x) => x.id === b.dataset.id);
+    try {
+        if (b.dataset.acao === 'pausar') {
+            await api('PUT', `/api/regras/${r.id}`, { ativa: !r.ativa });
+            toast(r.ativa ? 'Rotina pausada' : 'Rotina ativada');
+        } else if (b.dataset.acao === 'executar') {
+            b.disabled = true;
+            const res = await api('POST', `/api/regras/${r.id}/executar`);
+            toast(res.ok ? 'Rotina executada' : `Falhou: ${res.erro}`, res.ok);
+            carregarDispositivos();
+        } else if (b.dataset.acao === 'editar') {
+            return abrirRotina(r);
+        } else if (b.dataset.acao === 'apagar') {
+            if (!confirm(`Apagar a rotina das ${r.hora}?`)) return;
+            await api('DELETE', `/api/regras/${r.id}`);
+            toast('Rotina apagada');
+        }
+    } catch (e) {
+        toast(e.message, false);
+    }
+    carregarRotinas();
 });
 
-$('#btn-atualizar').addEventListener('click', carregarDispositivos);
+// modal de rotina
+let editando = null;
 
-$('#btn-sincronizar').addEventListener('click', async (ev) => {
-  const b = ev.target;
-  b.disabled = true;
-  try {
-    const r = await api('POST', '/api/sincronizar');
-    const partes = [`${r.novos.length} novos`, `${r.atualizados.length} atualizados`, `${r.removidos.length} removidos`];
-    if (r.ignorados.length) partes.push(`${r.ignorados.length} ignorados`);
-    aviso(`Sincronizado: ${partes.join(', ')}.`);
-    await carregarDispositivos();
-  } catch (e) {
-    aviso(`Falha ao sincronizar: ${e.message}`, true);
-  }
-  b.disabled = false;
+function marcarDias(dias) {
+    $('dias').querySelectorAll('input').forEach((i) => { i.checked = dias.includes(Number(i.value)); });
+}
+
+$('dias').innerHTML = DIAS.map((d, i) =>
+    `<label class="dia cursor-pointer"><input type="checkbox" value="${i}" class="sr-only">
+        <span class="block text-center text-xs font-semibold py-2 rounded-lg border border-gray-700 bg-gray-900 text-gray-400 hover:border-blue-500">${d}</span></label>`).join('');
+
+document.querySelectorAll('[data-dias]').forEach((b) =>
+    b.addEventListener('click', () => marcarDias(b.dataset.dias.split(',').map(Number))));
+
+function abrirRotina(r = null) {
+    const alvos = dispositivos.flatMap((d) => d.canais.map((c) => [`${d.id}|${c.dp}`, `${d.nome} · ${c.nome}`]));
+    if (!alvos.length) return toast('Nenhuma luz disponível. Sincronize a nuvem primeiro.', false);
+    editando = r;
+    const f = $('form-rotina');
+    $('modal-titulo').textContent = r ? 'Editar rotina' : 'Nova rotina';
+    f.alvo.innerHTML = alvos.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    f.nome.value = r ? r.nome : '';
+    f.alvo.value = r ? `${r.dispositivo}|${r.dp}` : alvos[0][0];
+    f.acao.value = r ? r.acao : 'ligar';
+    f.hora.value = r ? r.hora : '';
+    f.ativa.checked = r ? r.ativa : true;
+    marcarDias(r ? r.dias : [0, 1, 2, 3, 4, 5, 6]);
+    $('modal').classList.remove('hidden');
+    f.nome.focus();
+}
+
+$('btn-nova-rotina').addEventListener('click', () => abrirRotina());
+$('modal-cancelar').addEventListener('click', () => $('modal').classList.add('hidden'));
+
+$('form-rotina').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const [dispositivo, dp] = f.alvo.value.split('|');
+    const dias = [...$('dias').querySelectorAll('input:checked')].map((i) => Number(i.value));
+    if (!dias.length) return toast('Escolha pelo menos um dia', false);
+    const corpo = { nome: f.nome.value, dispositivo, dp, acao: f.acao.value, hora: f.hora.value, dias, ativa: f.ativa.checked };
+    try {
+        if (editando) await api('PUT', `/api/regras/${editando.id}`, corpo);
+        else await api('POST', '/api/regras', corpo);
+        $('modal').classList.add('hidden');
+        toast(editando ? 'Rotina salva' : 'Rotina criada');
+        carregarRotinas();
+    } catch (e) {
+        toast(e.message, false);
+    }
 });
 
-carregarDispositivos().then(carregarRegras);
-setInterval(() => { if (!document.hidden) carregarDispositivos(); }, 15000);
+// fecha modais com Esc ou clicando fora
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') ['modal', 'modal-nome'].forEach((id) => $(id).classList.add('hidden'));
+});
+['modal', 'modal-nome'].forEach((id) => $(id).addEventListener('click', (e) => {
+    if (e.target.id === id) $(id).classList.add('hidden');
+}));
+
+// ---------- Topo: ações ----------
+$('btn-atualizar').addEventListener('click', () => { carregarDispositivos(); carregarRotinas(); });
+
+$('btn-sincronizar').addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    b.classList.add('pulsar');
+    try {
+        const r = await api('POST', '/api/sincronizar');
+        const partes = [`${r.novos.length} novo(s)`, `${r.atualizados.length} atualizado(s)`, `${r.removidos.length} removido(s)`];
+        if (r.ignorados.length) partes.push(`${r.ignorados.length} ignorado(s)`);
+        toast(`Sincronizado: ${partes.join(', ')}`);
+        await carregarDispositivos();
+    } catch (e) {
+        toast(`Falha ao sincronizar: ${e.message}`, false);
+    }
+    b.disabled = false;
+    b.classList.remove('pulsar');
+});
+
+document.querySelectorAll('.aba').forEach((b) => b.addEventListener('click', () => abrirAba(b.dataset.aba)));
+window.addEventListener('hashchange', () => abrirAba(location.hash.slice(1)));
+
+abrirAba(location.hash.slice(1));
+relogio();
+setInterval(relogio, 1000);
+carregarDispositivos().then(carregarRotinas);
+setInterval(() => { if (!document.hidden && !ocupados.size) carregarDispositivos(); }, 15000);

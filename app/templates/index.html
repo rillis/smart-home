@@ -1,54 +1,122 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Smart Home</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23f5b301' d='M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-1Z'/></svg>">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Home</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%2360a5fa' d='M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-1Z'/></svg>">
+    <script src="{{ url_for('static', filename='tailwind.js') }}"></script>
+    <style>
+        ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #374151; border-radius: 4px; }
+        .btn-mini { width: 1.75rem; height: 1.75rem; display: inline-flex; align-items: center; justify-content: center; border-radius: .375rem; border: 1px solid #374151; background: #111827; color: #9ca3af; font-size: .8rem; }
+        .btn-mini:hover { border-color: #3b82f6; color: #60a5fa; }
+        .campo { width: 100%; background: #111827; border: 1px solid #374151; border-radius: .5rem; padding: .5rem .75rem; color: #f3f4f6; }
+        .campo:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgb(59 130 246 / .3); }
+        .campo[type=time]::-webkit-calendar-picker-indicator { filter: invert(.7); }
+        .dia input:checked + span { background: #2563eb; border-color: #3b82f6; color: #fff; }
+        .pulsar { animation: pulsar 1s ease-in-out infinite; }
+        @keyframes pulsar { 50% { opacity: .45; } }
+    </style>
 </head>
-<body>
-  <header>
-    <h1>Smart Home</h1>
-    <div class="acoes-topo">
-      <button id="btn-atualizar" class="sec" title="Ler o estado de novo">Atualizar</button>
-      <button id="btn-sincronizar" class="sec" title="Buscar dispositivos e chaves na nuvem da Tuya">Sincronizar nuvem</button>
-    </div>
-  </header>
+<body class="bg-gray-900 text-gray-100 min-h-screen font-sans selection:bg-blue-500 selection:text-white">
+<div class="pointer-events-none fixed inset-x-0 top-0 h-72 bg-gradient-to-b from-blue-500/10 via-emerald-500/5 to-transparent"></div>
 
-  <main>
-    <div id="aviso" class="aviso" hidden></div>
+<div class="relative max-w-6xl mx-auto px-4 sm:px-8 py-8">
 
-    <section>
-      <h2>Dispositivos</h2>
-      <div id="dispositivos" class="grade"><p class="vazio">Carregando…</p></div>
-    </section>
-
-    <section>
-      <h2>Automação</h2>
-      <form id="form-regra" class="cartao form-regra">
-        <input name="nome" placeholder="Nome (opcional)" maxlength="60">
-        <select name="alvo" required></select>
-        <select name="acao">
-          <option value="ligar">Ligar</option>
-          <option value="desligar">Desligar</option>
-        </select>
-        <input name="hora" type="time" required>
-        <div class="dias">
-          <label><input type="checkbox" value="0" checked>Seg</label>
-          <label><input type="checkbox" value="1" checked>Ter</label>
-          <label><input type="checkbox" value="2" checked>Qua</label>
-          <label><input type="checkbox" value="3" checked>Qui</label>
-          <label><input type="checkbox" value="4" checked>Sex</label>
-          <label><input type="checkbox" value="5" checked>Sáb</label>
-          <label><input type="checkbox" value="6" checked>Dom</label>
+    <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+        <div>
+            <p id="saudacao" class="text-sm text-gray-400"></p>
+            <h1 class="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-emerald-400 leading-tight">Smart Home</h1>
         </div>
-        <button type="submit">Adicionar regra</button>
-      </form>
-      <div id="regras"></div>
-    </section>
-  </main>
+        <div class="flex items-center gap-5">
+            <span id="status-geral" class="text-sm font-semibold px-3 py-1.5 rounded-full border border-gray-700 text-gray-400 cursor-default">…</span>
+            <div id="relogio" class="text-3xl font-semibold tabular-nums text-gray-100"></div>
+        </div>
+    </header>
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+    <div class="flex flex-wrap items-center gap-3 mb-8">
+        <nav class="flex items-center gap-1 p-1 rounded-xl bg-gray-800/80 border border-gray-700">
+            <button data-aba="dispositivos" class="aba px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors">💡 Dispositivos</button>
+            <button data-aba="rotinas" class="aba px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors">⏰ Rotinas <span id="qtd-rotinas" class="text-xs opacity-70"></span></button>
+        </nav>
+        <div class="flex items-center gap-2 ml-auto">
+            <button id="btn-atualizar" class="text-sm px-3 py-2 rounded-xl border border-gray-700 bg-gray-800/80 text-gray-300 hover:border-blue-500 hover:text-blue-400 transition" title="Ler o estado de novo">↻ Atualizar</button>
+            <button id="btn-sincronizar" class="text-sm px-3 py-2 rounded-xl border border-gray-700 bg-gray-800/80 text-gray-300 hover:border-blue-500 hover:text-blue-400 transition" title="Buscar dispositivos novos e chaves na nuvem da Tuya">☁ Sincronizar nuvem</button>
+        </div>
+    </div>
+
+    <div id="aviso" class="hidden mb-6 p-3 rounded-xl border border-red-500/40 bg-red-900/20 text-sm text-red-300"></div>
+
+    <section id="aba-dispositivos" class="painel">
+        <div id="dispositivos" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <p class="text-gray-500">Carregando…</p>
+        </div>
+    </section>
+
+    <section id="aba-rotinas" class="painel hidden">
+        <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm uppercase tracking-wider text-gray-400">Rotinas por horário</h2>
+            <button id="btn-nova-rotina" class="text-sm font-semibold px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500">+ Nova rotina</button>
+        </div>
+        <div id="rotinas" class="flex flex-col gap-3"></div>
+    </section>
+
+    <footer class="mt-12 py-4 border-t border-gray-800 flex justify-between text-gray-500 text-xs">
+        <span>Made by Rillis © 2026</span>
+        <span id="atualizado"></span>
+    </footer>
+</div>
+
+<!-- Modal de rotina -->
+<div id="modal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="form-rotina" class="w-full max-w-md bg-gray-800 border border-gray-700 rounded-xl p-6 shadow-2xl space-y-4">
+        <h3 id="modal-titulo" class="text-lg font-semibold">Nova rotina</h3>
+        <label class="block text-sm text-gray-400">Nome<input name="nome" maxlength="60" class="campo mt-1" placeholder="Ex.: LED à noite"></label>
+        <label class="block text-sm text-gray-400">Luz<select name="alvo" required class="campo mt-1"></select></label>
+        <div class="grid grid-cols-2 gap-3">
+            <label class="text-sm text-gray-400">Ação
+                <select name="acao" class="campo mt-1">
+                    <option value="ligar">Ligar</option>
+                    <option value="desligar">Desligar</option>
+                </select>
+            </label>
+            <label class="text-sm text-gray-400">Horário<input name="hora" type="time" required class="campo mt-1"></label>
+        </div>
+        <div>
+            <div class="flex items-center justify-between text-sm text-gray-400 mb-1">
+                <span>Dias</span>
+                <span class="flex gap-2 text-xs">
+                    <button type="button" data-dias="0,1,2,3,4,5,6" class="hover:text-blue-400">todos</button>·
+                    <button type="button" data-dias="0,1,2,3,4" class="hover:text-blue-400">seg–sex</button>·
+                    <button type="button" data-dias="5,6" class="hover:text-blue-400">fim de semana</button>
+                </span>
+            </div>
+            <div id="dias" class="grid grid-cols-7 gap-1"></div>
+        </div>
+        <label class="flex items-center gap-2 text-sm text-gray-300"><input name="ativa" type="checkbox" checked class="accent-blue-500"> Ativa</label>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="modal-cancelar" class="text-sm px-4 py-2 rounded-lg border border-gray-700 hover:border-gray-500">Cancelar</button>
+            <button type="submit" class="text-sm font-semibold px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500">Salvar</button>
+        </div>
+    </form>
+</div>
+
+<!-- Modal de renomear -->
+<div id="modal-nome" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="form-nome" class="w-full max-w-md bg-gray-800 border border-gray-700 rounded-xl p-6 shadow-2xl space-y-4">
+        <h3 class="text-lg font-semibold">Renomear</h3>
+        <label class="block text-sm text-gray-400">Cômodo / dispositivo<input name="nome" maxlength="60" class="campo mt-1"></label>
+        <div id="nomes-canais" class="space-y-3"></div>
+        <p id="nome-nuvem" class="text-xs text-gray-500"></p>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="nome-cancelar" class="text-sm px-4 py-2 rounded-lg border border-gray-700 hover:border-gray-500">Cancelar</button>
+            <button type="submit" class="text-sm font-semibold px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500">Salvar</button>
+        </div>
+    </form>
+</div>
+
+<div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm font-semibold shadow-lg"></div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

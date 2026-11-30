@@ -6,10 +6,17 @@ Os comandos vão direto do servidor para o dispositivo, pela rede local. A nuvem
 
 ## Como funciona
 
+O painel tem duas abas:
+
+- **Dispositivos**: um cartão por dispositivo, com um botão de liga e desliga para cada canal (por exemplo, os dois botões de um interruptor duplo) e o estado atual, que se atualiza sozinho. O lápis renomeia o dispositivo e os botões, só no painel, sem mexer no app.
+- **Rotinas**: rotinas por horário, criadas e editadas num modal. Cada uma pode ser pausada ou executada na hora, e mostra o resultado da última execução.
+
+Por trás:
+
 - **Sincronizar nuvem**: busca na plataforma de desenvolvedor da Tuya os dispositivos da conta Smart Life ligada ao projeto, a chave local de cada um e quais funções são botões (`switch_1`, `switch_2`, `switch_led`...). Guarda tudo em `data/dispositivos.json`.
 - **Descoberta**: os dispositivos Tuya mandam broadcasts UDP na rede local a cada poucos segundos. O serviço escuta esses broadcasts para descobrir o IP e a versão do protocolo de cada um, sem precisar configurar nada.
 - **Controle**: liga e desliga cada botão pela rede local.
-- **Automação**: regras do tipo "ligar o botão X às 18:30, de segunda a sexta", guardadas em `data/regras.json`. Cada regra roda uma vez no minuto marcado.
+- **Rotinas**: regras do tipo "ligar o botão X às 18:30, de segunda a sexta", guardadas em `data/regras.json`. Cada regra roda uma vez no minuto marcado.
 
 A chave local muda toda vez que um dispositivo é pareado de novo no app. Depois de parear, rode a sincronização outra vez.
 
@@ -52,7 +59,7 @@ PORTA=8000 .venv/bin/gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 
 ## API
 
-Todas as respostas são JSON. Nenhuma resposta inclui as chaves locais.
+Todas as respostas são JSON.
 
 | Método | Caminho | O que faz |
 |---|---|---|
