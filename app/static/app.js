@@ -233,6 +233,17 @@ async function abrirHistorico(id) {
 }
 $('historico-fechar').addEventListener('click', () => $('modal-historico').classList.add('hidden'));
 
+$('btn-zerar-quedas').addEventListener('click', async () => {
+    if (!confirm('Apagar o histórico de quedas de todos os dispositivos?')) return;
+    try {
+        const r = await api('DELETE', '/api/historico');
+        toast(r.apagados ? `Histórico zerado (${r.apagados} queda${r.apagados === 1 ? '' : 's'} apagada${r.apagados === 1 ? '' : 's'})` : 'O histórico já estava vazio');
+        await carregarDispositivos();
+    } catch (e) {
+        toast(e.message, false);
+    }
+});
+
 // ---------- Renomear ----------
 let renomeando = null;
 

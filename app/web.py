@@ -117,6 +117,12 @@ def create_app(config=None, controle=None, iniciar_threads=True):
             limite = 50
         return jsonify({'eventos': list(reversed(eventos))[:limite]})
 
+    @app.delete('/api/historico')
+    def zerar_historico():
+        apagados = len(store.historico())
+        store.salvar_historico([])
+        return jsonify({'apagados': apagados})
+
     @app.patch('/api/dispositivos/<dev_id>')
     def renomear(dev_id):
         dados = request.get_json(silent=True) or {}

@@ -276,3 +276,15 @@ def test_historico_api(ambiente):
     ev = cliente.get(f'/api/historico?dispositivo={DEV_ID}').get_json()['eventos']
     assert [e['inicio'] for e in ev] == ['2026-11-30T10:00:00']
     assert len(cliente.get('/api/historico').get_json()['eventos']) == 2
+
+
+def test_zerar_historico(ambiente):
+    cliente, store, _ = ambiente
+    store.salvar_historico([
+        {'dispositivo': DEV_ID, 'inicio': '2026-11-30T10:00:00', 'fim': '2026-11-30T10:02:00', 'segundos': 120, 'erro': 'x'},
+        {'dispositivo': 'outro', 'inicio': '2026-11-30T11:00:00', 'fim': None, 'erro': 'y'},
+    ])
+    assert cliente.delete('/api/historico').get_json() == {'apagados': 2}
+    assert store.historico() == []
+    assert cliente.get('/api/historico').get_json()['eventos'] == []
+    assert cliente.delete('/api/historico').get_json() == {'apagados': 0}
