@@ -120,10 +120,22 @@ def test_renomear(ambiente):
     assert store.dispositivo(DEV_ID)['canais'][1]['nome'] == 'LED'
 
 
+def test_tipo_dos_botoes(ambiente):
+    cliente, store, _ = ambiente
+    r = cliente.get('/api/dispositivos?estado=0').get_json()
+    assert 'tomada' in r['tipos']
+    assert [c['tipo'] for c in r['dispositivos'][0]['canais']] == ['luz', 'luz']  # padrão de interruptor (kg)
+    r = cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'canais': {'2': {'nome': 'LED', 'tipo': 'led'}}})
+    assert r.get_json()['canais'][1] == {'dp': '2', 'nome': 'LED', 'tipo': 'led'}
+    assert cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'canais': {'1': {'tipo': 'foguete'}}}).status_code == 400
+    assert store.dispositivo(DEV_ID)['canais'][0].get('tipo') is None  # o PATCH inválido não gravou nada
+
+
 def test_sincronizar_mantem_dados_locais(tmp_path):
     store = Store(tmp_path)
     store.salvar_dispositivos({
-        DEV_ID: dispositivo_base(apelido='Escritório', canais=[{'dp': '1', 'codigo': 'switch_1', 'nome': 'Luz'}]),
+        DEV_ID: dispositivo_base(apelido='Escritório',
+                                 canais=[{'dp': '1', 'codigo': 'switch_1', 'nome': 'Luz', 'tipo': 'led'}]),
         'eb_antigo': dispositivo_base(id='eb_antigo', nome='Antigo'),
     })
     nuvem = NuvemFalsa([
@@ -135,7 +147,7 @@ def test_sincronizar_mantem_dados_locais(tmp_path):
     assert resumo == {'novos': ['Novo'], 'atualizados': ['Sala nuvem'], 'removidos': ['Antigo'], 'ignorados': ['Sensor']}
     d = store.dispositivo(DEV_ID)
     assert d['chave'] == 'nova-chave' and d['ip'] == '10.0.0.50' and d['apelido'] == 'Escritório'
-    assert [(c['dp'], c['nome']) for c in d['canais']] == [('1', 'Luz'), ('2', 'Botão 2')]
+    assert [(c['dp'], c['nome'], c['tipo']) for c in d['canais']] == [('1', 'Luz', 'led'), ('2', 'Botão 2', 'luz')]
 
 
 def test_atualizar_rede(tmp_path):

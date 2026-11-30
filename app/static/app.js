@@ -77,7 +77,15 @@ function abrirAba(nome) {
 }
 
 // ---------- Dispositivos ----------
-const ICONE = { kg: '🔌', cz: '🔌', pc: '🔌', dj: '💡', dd: '💡', tdq: '🔌' };
+const TIPO = {
+    luz: { icone: '💡', nome: 'Luz' },
+    led: { icone: '✨', nome: 'LED' },
+    tomada: { icone: '🔌', nome: 'Tomada' },
+    ventilador: { icone: '🌀', nome: 'Ventilador' },
+    outro: { icone: '⚡', nome: 'Outro' },
+};
+let tipos = Object.keys(TIPO);
+const infoTipo = (t) => TIPO[t] || { icone: '⚡', nome: t };
 
 function botaoCanal(d, c) {
     const est = d.estado || { online: false, canais: {} };
@@ -92,8 +100,11 @@ function botaoCanal(d, c) {
             : 'border-gray-700 bg-gray-900 text-gray-300 hover:border-blue-500 hover:text-blue-300';
     return `<button data-dev="${esc(d.id)}" data-dp="${esc(c.dp)}" data-ligado="${ligado}" ${est.online && !ocupado ? '' : 'disabled'}
         class="${base} ${cls} ${ocupado ? 'pulsar' : ''}" title="${ligado ? 'Desligar' : 'Ligar'}">
-        <span class="text-xl ${ligado ? '' : 'grayscale opacity-50'}">💡</span>
-        <span class="flex-1 font-medium truncate">${esc(c.nome)}</span>
+        <span class="text-xl ${ligado ? '' : 'grayscale opacity-50'}" title="${esc(infoTipo(c.tipo).nome)}">${infoTipo(c.tipo).icone}</span>
+        <span class="flex-1 min-w-0 leading-tight">
+            <span class="block font-medium truncate">${esc(c.nome)}</span>
+            <span class="block text-xs opacity-60">${esc(infoTipo(c.tipo).nome)}</span>
+        </span>
         <span class="relative w-10 h-5 rounded-full shrink-0 transition-colors ${ligado ? 'bg-amber-400' : 'bg-gray-700'}">
             <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${ligado ? 'left-5' : 'left-0.5'}"></span>
         </span>
@@ -108,13 +119,12 @@ function cartao(d) {
         : '<p class="text-sm text-gray-500">Nenhum botão reconhecido.</p>';
     return `<div class="flex flex-col gap-3 bg-gray-800 p-4 rounded-xl border ${est.online ? 'border-gray-700' : 'border-red-500/30'}">
         <div class="flex items-center gap-3">
-            <div class="text-2xl bg-gray-900 w-12 h-12 shrink-0 flex items-center justify-center rounded-lg border border-gray-700">${ICONE[d.categoria] || '🏠'}</div>
             <div class="min-w-0 flex-1">
                 <h3 class="font-semibold text-gray-100 truncate" title="${esc(d.produto || '')}">${esc(d.nome)}</h3>
                 <p class="text-xs text-gray-500 truncate">${est.online ? `${esc(d.ip)} · v${esc(d.versao)}` : esc(est.erro || 'sem resposta')}</p>
             </div>
             ${status}
-            <button class="btn-mini" data-renomear="${esc(d.id)}" title="Renomear">✎</button>
+            <button class="btn-mini" data-renomear="${esc(d.id)}" title="Editar nomes e tipos">✎</button>
         </div>
         <div class="flex flex-col gap-2">${canais}</div>
     </div>`;
@@ -132,6 +142,7 @@ async function carregarDispositivos() {
     try {
         const r = await api('GET', '/api/dispositivos');
         dispositivos = r.dispositivos;
+        if (r.tipos) tipos = r.tipos;
         carregadoEm = Date.now();
         aviso(r.nuvem_configurada ? '' : 'Credenciais da Tuya não configuradas no .env: a sincronização com a nuvem não vai funcionar.');
         renderDispositivos();
@@ -168,8 +179,13 @@ function abrirRenomear(id) {
     if (!renomeando) return;
     const f = $('form-nome');
     f.nome.value = renomeando.nome;
-    $('nomes-canais').innerHTML = renomeando.canais.map((c, i) =>
-        `<label class="block text-sm text-gray-400">Botão ${i + 1}<input data-dp="${esc(c.dp)}" maxlength="60" class="campo mt-1" value="${esc(c.nome)}"></label>`).join('');
+    $('nomes-canais').innerHTML = renomeando.canais.map((c, i) => `
+        <div class="grid grid-cols-[1fr_9rem] gap-2" data-dp="${esc(c.dp)}">
+            <label class="text-sm text-gray-400">Botão ${i + 1}<input name="canal-nome" maxlength="60" class="campo mt-1" value="${esc(c.nome)}"></label>
+            <label class="text-sm text-gray-400">Tipo<select name="canal-tipo" class="campo mt-1">
+                ${tipos.map((t) => `<option value="${esc(t)}" ${t === c.tipo ? 'selected' : ''}>${infoTipo(t).icone} ${esc(infoTipo(t).nome)}</option>`).join('')}
+            </select></label>
+        </div>`).join('');
     $('nome-nuvem').textContent = `Nome no app: ${renomeando.nome_nuvem} · ${renomeando.produto || ''}`;
     $('modal-nome').classList.remove('hidden');
     f.nome.focus();
@@ -178,11 +194,16 @@ function abrirRenomear(id) {
 $('form-nome').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const canais = {};
-    $('nomes-canais').querySelectorAll('input').forEach((i) => { canais[i.dataset.dp] = i.value; });
+    $('nomes-canais').querySelectorAll('[data-dp]').forEach((linha) => {
+        canais[linha.dataset.dp] = {
+            nome: linha.querySelector('[name=canal-nome]').value,
+            tipo: linha.querySelector('[name=canal-tipo]').value,
+        };
+    });
     try {
         await api('PATCH', `/api/dispositivos/${renomeando.id}`, { nome: ev.target.nome.value, canais });
         $('modal-nome').classList.add('hidden');
-        toast('Nome salvo');
+        toast('Salvo');
         carregarDispositivos();
     } catch (e) {
         toast(e.message, false);

@@ -10,19 +10,35 @@ log = logging.getLogger(__name__)
 CODIGO_CANAL = re.compile(r'^(switch(_\d+)?|switch_led(_\d+)?)$')
 
 
+# o que cada botão controla; usado nos ícones e nos atalhos por tipo
+TIPOS = ('luz', 'led', 'tomada', 'ventilador', 'outro')
+# tipo inicial pela categoria da Tuya: tomadas (cz, pc) e o resto como luz
+TIPO_POR_CATEGORIA = {'cz': 'tomada', 'pc': 'tomada'}
+
+
 class ErroNuvem(Exception):
     pass
 
 
-def _canais(mapa, anteriores):
-    nomes = {c['dp']: c['nome'] for c in anteriores or []}
+def tipo_padrao(categoria):
+    return TIPO_POR_CATEGORIA.get(categoria, 'luz')
+
+
+def _canais(mapa, anteriores, categoria=''):
+    antes = {c['dp']: c for c in anteriores or []}
     canais = []
     for dp, info in sorted(mapa.items(), key=lambda kv: int(kv[0])):
         codigo = info.get('code', '')
         if info.get('type') != 'Boolean' or not CODIGO_CANAL.match(codigo):
             continue
         numero = len(canais) + 1
-        canais.append({'dp': str(dp), 'codigo': codigo, 'nome': nomes.get(str(dp), f'Botão {numero}')})
+        anterior = antes.get(str(dp), {})
+        canais.append({
+            'dp': str(dp),
+            'codigo': codigo,
+            'nome': anterior.get('nome') or f'Botão {numero}',
+            'tipo': anterior.get('tipo') or tipo_padrao(categoria),
+        })
     return canais
 
 
@@ -70,7 +86,7 @@ def sincronizar(store, config, nuvem=None):
             'ip': anterior.get('ip', ''),
             'versao': anterior.get('versao', ''),
             'visto_em': anterior.get('visto_em'),
-            'canais': _canais(mapa, anterior.get('canais')),
+            'canais': _canais(mapa, anterior.get('canais'), d.get('category', '')),
         }
         novos[dev_id] = dev
         (resumo['atualizados'] if anterior else resumo['novos']).append(dev['nome'])

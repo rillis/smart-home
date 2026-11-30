@@ -6,7 +6,7 @@ from .automacao import Automacao, RegraInvalida, validar
 from .config import Config
 from .descoberta import Descoberta
 from .local import CanalInexistente, Controle, ErroDispositivo
-from .nuvem import ErroNuvem, sincronizar
+from .nuvem import TIPOS, ErroNuvem, sincronizar, tipo_padrao
 from .store import Store
 
 logging.basicConfig(level=logging.WARNING, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
@@ -23,7 +23,8 @@ def _publico(dev):
         'ip': dev.get('ip'),
         'versao': dev.get('versao'),
         'visto_em': dev.get('visto_em'),
-        'canais': [{'dp': c['dp'], 'nome': c['nome']} for c in dev.get('canais', [])],
+        'canais': [{'dp': c['dp'], 'nome': c['nome'], 'tipo': c.get('tipo') or tipo_padrao(dev.get('categoria'))}
+                   for c in dev.get('canais', [])],
     }
 
 
@@ -72,7 +73,7 @@ def create_app(config=None, controle=None, iniciar_threads=True):
             for d in saida:
                 d['estado'] = estados.get(d['id'])
         saida.sort(key=lambda d: (d['nome'] or '').lower())
-        return jsonify({'dispositivos': saida, 'nuvem_configurada': config.nuvem_configurada})
+        return jsonify({'dispositivos': saida, 'tipos': list(TIPOS), 'nuvem_configurada': config.nuvem_configurada})
 
     @app.get('/api/dispositivos/<dev_id>')
     def detalhe(dev_id):
@@ -86,14 +87,25 @@ def create_app(config=None, controle=None, iniciar_threads=True):
     @app.patch('/api/dispositivos/<dev_id>')
     def renomear(dev_id):
         dados = request.get_json(silent=True) or {}
+        # canais: {"1": "Luz"} ou {"1": {"nome": "Luz", "tipo": "luz"}}
+        mudancas = {}
+        for dp, valor in (dados.get('canais') or {}).items():
+            m = valor if isinstance(valor, dict) else {'nome': valor}
+            if m.get('tipo') is not None and m['tipo'] not in TIPOS:
+                return erro(f'tipo inválido: use {", ".join(TIPOS)}', 400)
+            mudancas[str(dp)] = m
 
         def aplicar(dev):
             if 'nome' in dados:
                 dev['apelido'] = str(dados['nome'] or '').strip()[:60]
-            for dp, nome in (dados.get('canais') or {}).items():
-                for c in dev.get('canais', []):
-                    if c['dp'] == str(dp) and str(nome).strip():
-                        c['nome'] = str(nome).strip()[:60]
+            for c in dev.get('canais', []):
+                m = mudancas.get(c['dp'])
+                if not m:
+                    continue
+                if str(m.get('nome') or '').strip():
+                    c['nome'] = str(m['nome']).strip()[:60]
+                if m.get('tipo'):
+                    c['tipo'] = m['tipo']
 
         dev = store.alterar_dispositivo(dev_id, aplicar)
         if dev is None:
