@@ -1,0 +1,151 @@
+:root {
+  --fundo: #f4f5f7;
+  --cartao: #ffffff;
+  --texto: #1d2129;
+  --suave: #6b7280;
+  --borda: #e2e5ea;
+  --ligado: #f5b301;
+  --ligado-texto: #3b2a00;
+  --botao: #e9ecf1;
+  --primaria: #2563eb;
+  --erro: #c0392b;
+  --ok: #1e8e3e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fundo: #121418;
+    --cartao: #1c1f25;
+    --texto: #e7e9ee;
+    --suave: #9aa1ad;
+    --borda: #2c313a;
+    --botao: #2a2f38;
+    --ligado-texto: #2b1f00;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--fundo);
+  color: var(--texto);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px;
+  border-bottom: 1px solid var(--borda);
+  background: var(--cartao);
+}
+
+h1 { margin: 0; font-size: 1.3rem; }
+h2 { font-size: 1rem; color: var(--suave); text-transform: uppercase; letter-spacing: .04em; }
+
+main { max-width: 1100px; margin: 0 auto; padding: 8px 16px 40px; }
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: var(--primaria);
+  color: #fff;
+  cursor: pointer;
+}
+button.sec { background: var(--botao); color: var(--texto); }
+button:disabled { opacity: .6; cursor: wait; }
+
+.acoes-topo { display: flex; gap: 8px; }
+
+.grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.cartao {
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.disp-topo { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.disp-nome { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ponto { width: 9px; height: 9px; border-radius: 50%; background: var(--suave); flex: none; }
+.ponto.on { background: var(--ok); }
+.ponto.off { background: var(--erro); }
+.lapis { background: none; color: var(--suave); padding: 2px 6px; }
+
+.canais { display: grid; gap: 8px; }
+
+.canal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  background: var(--botao);
+  color: var(--texto);
+  border-radius: 10px;
+}
+.canal.ligado { background: var(--ligado); color: var(--ligado-texto); }
+.canal .estado { font-size: .8rem; opacity: .8; }
+.canal-nome { flex: 1; }
+
+.detalhe { margin-top: 8px; font-size: .8rem; color: var(--suave); }
+.erro { color: var(--erro); }
+
+.aviso {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+}
+.aviso.ruim { border-color: var(--erro); color: var(--erro); }
+
+.vazio { color: var(--suave); }
+
+.form-regra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.form-regra input, .form-regra select {
+  padding: 7px 10px;
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+  background: var(--fundo);
+  min-width: 0;
+}
+.form-regra input[name=nome] { flex: 1 1 160px; }
+.form-regra select[name=alvo] { flex: 1 1 200px; }
+.dias { display: flex; flex-wrap: wrap; gap: 6px; }
+.dias label { display: flex; align-items: center; gap: 3px; font-size: .85rem; }
+
+.regra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.regra-hora { font-weight: 700; font-variant-numeric: tabular-nums; }
+.regra-texto { flex: 1 1 220px; min-width: 0; }
+.regra.inativa { opacity: .55; }
+.regra button { padding: 6px 10px; }

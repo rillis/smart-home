@@ -1,0 +1,14 @@
+services:
+  smart-home:
+    build: .
+    image: smart-home:latest
+    container_name: smart-home
+    restart: unless-stopped
+    init: true
+    # rede do host: precisa receber os broadcasts UDP que os dispositivos mandam na rede local
+    network_mode: host
+    env_file: .env
+    environment:
+      - PORTA=51018
+    volumes:
+      - ./data:/app/data

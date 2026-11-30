@@ -1,0 +1,183 @@
+from datetime import datetime
+
+import pytest
+
+from app.automacao import Automacao, regras_do_minuto
+from app.config import Config
+from app.local import Controle
+from app.nuvem import sincronizar
+from app.store import Store
+from app.web import create_app
+
+DEV_ID = 'eb0000000000000000abcd'
+
+
+class DispositivoFalso:
+    def __init__(self, estados, online=True):
+        self.estados = estados
+        self.online = online
+
+    def status(self):
+        if not self.online:
+            return {'Error': 'Network Error: Device Unreachable', 'Err': '905'}
+        return {'dps': dict(self.estados)}
+
+    def set_value(self, dp, valor):
+        if not self.online:
+            return {'Error': 'Network Error: Device Unreachable', 'Err': '905'}
+        self.estados[str(dp)] = valor
+        return {'dps': {str(dp): valor}}
+
+
+class NuvemFalsa:
+    def __init__(self, lista):
+        self.lista = lista
+
+    def getdevices(self, verbose=False):
+        return self.lista
+
+    def getmapping(self, produto, dev_id):
+        return {
+            '1': {'code': 'switch_1', 'type': 'Boolean'},
+            '2': {'code': 'switch_2', 'type': 'Boolean'},
+            '7': {'code': 'countdown_1', 'type': 'Integer'},
+            '16': {'code': 'switch_backlight', 'type': 'Boolean'},
+        }
+
+
+def dispositivo_base(**extra):
+    d = {
+        'id': DEV_ID, 'nome': 'Sala', 'apelido': '', 'chave': 'chave-local', 'categoria': 'kg',
+        'produto': 'Interruptor', 'mac': '', 'ip': '10.0.0.50', 'versao': '3.4', 'visto_em': None,
+        'canais': [{'dp': '1', 'codigo': 'switch_1', 'nome': 'Botão 1'},
+                   {'dp': '2', 'codigo': 'switch_2', 'nome': 'Botão 2'}],
+    }
+    d.update(extra)
+    return d
+
+
+@pytest.fixture
+def ambiente(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({DEV_ID: dispositivo_base()})
+    falso = DispositivoFalso({'1': False, '2': True, '16': True})
+    controle = Controle(store, fabrica=lambda dev: falso)
+    config = Config(pasta_dados=str(tmp_path))
+    app = create_app(config=config, controle=controle, iniciar_threads=False)
+    return app.test_client(), store, falso
+
+
+def test_lista_sem_chave_e_com_estado(ambiente):
+    cliente, _, _ = ambiente
+    r = cliente.get('/api/dispositivos').get_json()
+    d = r['dispositivos'][0]
+    assert 'chave' not in d
+    assert d['estado'] == {'online': True, 'erro': None, 'canais': {'1': False, '2': True}}
+
+
+def test_liga_desliga_e_alterna(ambiente):
+    cliente, _, falso = ambiente
+    r = cliente.post(f'/api/dispositivos/{DEV_ID}/canais/1', json={'acao': 'ligar'})
+    assert r.status_code == 200 and r.get_json()['canais']['1'] is True
+    cliente.post(f'/api/dispositivos/{DEV_ID}/canais/2', json={'ligado': False})
+    assert falso.estados['2'] is False
+    cliente.post(f'/api/dispositivos/{DEV_ID}/canais/2', json={'acao': 'alternar'})
+    assert falso.estados['2'] is True
+
+
+def test_nao_mexe_em_dp_que_nao_e_botao(ambiente):
+    cliente, _, falso = ambiente
+    r = cliente.post(f'/api/dispositivos/{DEV_ID}/canais/16', json={'acao': 'desligar'})
+    assert r.status_code == 404
+    assert falso.estados['16'] is True
+
+
+def test_erros_de_entrada(ambiente):
+    cliente, _, _ = ambiente
+    assert cliente.post('/api/dispositivos/xyz/canais/1', json={'acao': 'ligar'}).status_code == 404
+    assert cliente.post(f'/api/dispositivos/{DEV_ID}/canais/1', json={}).status_code == 400
+
+
+def test_dispositivo_fora_do_ar(ambiente):
+    cliente, _, falso = ambiente
+    falso.online = False
+    d = cliente.get('/api/dispositivos').get_json()['dispositivos'][0]
+    assert d['estado']['online'] is False
+    assert cliente.post(f'/api/dispositivos/{DEV_ID}/canais/1', json={'acao': 'ligar'}).status_code == 502
+
+
+def test_dispositivo_sem_ip(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({DEV_ID: dispositivo_base(ip='')})
+    est = Controle(store, fabrica=lambda dev: pytest.fail('não deveria conectar')).estado(DEV_ID)
+    assert est['online'] is False and 'IP' in est['erro']
+
+
+def test_renomear(ambiente):
+    cliente, store, _ = ambiente
+    r = cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'nome': 'Escritório', 'canais': {'2': 'LED'}})
+    assert r.get_json()['nome'] == 'Escritório'
+    assert store.dispositivo(DEV_ID)['canais'][1]['nome'] == 'LED'
+
+
+def test_sincronizar_mantem_dados_locais(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({
+        DEV_ID: dispositivo_base(apelido='Escritório', canais=[{'dp': '1', 'codigo': 'switch_1', 'nome': 'Luz'}]),
+        'eb_antigo': dispositivo_base(id='eb_antigo', nome='Antigo'),
+    })
+    nuvem = NuvemFalsa([
+        {'id': DEV_ID, 'name': 'Sala nuvem', 'key': 'nova-chave', 'category': 'kg', 'product_name': 'X'},
+        {'id': 'eb_novo', 'name': 'Novo', 'key': 'k2', 'category': 'kg'},
+        {'id': 'sub1', 'name': 'Sensor', 'key': 'k3', 'sub': True},
+    ])
+    resumo = sincronizar(store, Config(), nuvem=nuvem)
+    assert resumo == {'novos': ['Novo'], 'atualizados': ['Sala nuvem'], 'removidos': ['Antigo'], 'ignorados': ['Sensor']}
+    d = store.dispositivo(DEV_ID)
+    assert d['chave'] == 'nova-chave' and d['ip'] == '10.0.0.50' and d['apelido'] == 'Escritório'
+    assert [(c['dp'], c['nome']) for c in d['canais']] == [('1', 'Luz'), ('2', 'Botão 2')]
+
+
+def test_atualizar_rede(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({DEV_ID: dispositivo_base(ip='', versao='')})
+    assert store.atualizar_rede(DEV_ID, '10.0.0.9', '3.5') is True
+    assert store.atualizar_rede(DEV_ID, '10.0.0.9', '3.5') is False
+    assert store.atualizar_rede('desconhecido', '10.0.0.8', '3.4') is False
+    assert store.dispositivo(DEV_ID)['versao'] == '3.5'
+
+
+def test_regras_crud_e_validacao(ambiente):
+    cliente, _, _ = ambiente
+    base = {'dispositivo': DEV_ID, 'dp': '2', 'acao': 'ligar', 'hora': '18:30', 'dias': [0, 1, 2, 3, 4]}
+    assert cliente.post('/api/regras', json=dict(base, hora='25:00')).status_code == 400
+    assert cliente.post('/api/regras', json=dict(base, dp='16')).status_code == 400
+    assert cliente.post('/api/regras', json=dict(base, dias=[7])).status_code == 400
+    r = cliente.post('/api/regras', json=base)
+    assert r.status_code == 201
+    rid = r.get_json()['id']
+    assert cliente.put(f'/api/regras/{rid}', json={'ativa': False}).get_json()['ativa'] is False
+    assert cliente.get('/api/regras').get_json()['regras'][0]['hora'] == '18:30'
+    assert cliente.delete(f'/api/regras/{rid}').status_code == 204
+    assert cliente.get('/api/regras').get_json()['regras'] == []
+
+
+def test_regras_do_minuto():
+    regras = [
+        {'id': 'a', 'ativa': True, 'hora': '18:30', 'dias': [0]},
+        {'id': 'b', 'ativa': False, 'hora': '18:30', 'dias': [0]},
+        {'id': 'c', 'ativa': True, 'hora': '18:30', 'dias': [1]},
+        {'id': 'd', 'ativa': True, 'hora': '18:31', 'dias': [0]},
+    ]
+    segunda = datetime(2026, 11, 30, 18, 30)  # 2026-11-30 é segunda-feira
+    assert [r['id'] for r in regras_do_minuto(regras, segunda)] == ['a']
+
+
+def test_automacao_executa(ambiente):
+    cliente, store, falso = ambiente
+    regra = cliente.post('/api/regras', json={
+        'dispositivo': DEV_ID, 'dp': '1', 'acao': 'ligar', 'hora': '18:30', 'dias': [0]}).get_json()
+    auto = Automacao(store, Controle(store, fabrica=lambda dev: falso))
+    auto.processar(datetime(2026, 11, 30, 18, 30))
+    assert falso.estados['1'] is True
+    assert auto.ultimas[regra['id']]['ok'] is True

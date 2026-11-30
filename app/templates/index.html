@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Home</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23f5b301' d='M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-1Z'/></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <h1>Smart Home</h1>
+    <div class="acoes-topo">
+      <button id="btn-atualizar" class="sec" title="Ler o estado de novo">Atualizar</button>
+      <button id="btn-sincronizar" class="sec" title="Buscar dispositivos e chaves na nuvem da Tuya">Sincronizar nuvem</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="aviso" class="aviso" hidden></div>
+
+    <section>
+      <h2>Dispositivos</h2>
+      <div id="dispositivos" class="grade"><p class="vazio">Carregando…</p></div>
+    </section>
+
+    <section>
+      <h2>Automação</h2>
+      <form id="form-regra" class="cartao form-regra">
+        <input name="nome" placeholder="Nome (opcional)" maxlength="60">
+        <select name="alvo" required></select>
+        <select name="acao">
+          <option value="ligar">Ligar</option>
+          <option value="desligar">Desligar</option>
+        </select>
+        <input name="hora" type="time" required>
+        <div class="dias">
+          <label><input type="checkbox" value="0" checked>Seg</label>
+          <label><input type="checkbox" value="1" checked>Ter</label>
+          <label><input type="checkbox" value="2" checked>Qua</label>
+          <label><input type="checkbox" value="3" checked>Qui</label>
+          <label><input type="checkbox" value="4" checked>Sex</label>
+          <label><input type="checkbox" value="5" checked>Sáb</label>
+          <label><input type="checkbox" value="6" checked>Dom</label>
+        </div>
+        <button type="submit">Adicionar regra</button>
+      </form>
+      <div id="regras"></div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

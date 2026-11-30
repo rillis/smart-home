@@ -1,0 +1,86 @@
+# smart-home
+
+Controle da casa pela rede local: um painel web e uma API HTTP para ligar e desligar interruptores, tomadas e lâmpadas Tuya / Smart Life, com regras por horário.
+
+Os comandos vão direto do servidor para o dispositivo, pela rede local. A nuvem da Tuya só é usada para buscar a lista de dispositivos e as chaves locais.
+
+## Como funciona
+
+- **Sincronizar nuvem**: busca na plataforma de desenvolvedor da Tuya os dispositivos da conta Smart Life ligada ao projeto, a chave local de cada um e quais funções são botões (`switch_1`, `switch_2`, `switch_led`...). Guarda tudo em `data/dispositivos.json`.
+- **Descoberta**: os dispositivos Tuya mandam broadcasts UDP na rede local a cada poucos segundos. O serviço escuta esses broadcasts para descobrir o IP e a versão do protocolo de cada um, sem precisar configurar nada.
+- **Controle**: liga e desliga cada botão pela rede local.
+- **Automação**: regras do tipo "ligar o botão X às 18:30, de segunda a sexta", guardadas em `data/regras.json`. Cada regra roda uma vez no minuto marcado.
+
+A chave local muda toda vez que um dispositivo é pareado de novo no app. Depois de parear, rode a sincronização outra vez.
+
+## Configuração
+
+1. Crie um projeto na plataforma de desenvolvedor da Tuya (Cloud → Development), do tipo Smart Home, no mesmo data center da sua conta.
+2. No projeto, vá em Devices → Link App Account e leia o QR com o app Smart Life ou Tuya Smart.
+3. Copie o `.env.example` para `.env` e preencha com o Access ID e o Access Secret do projeto:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+| Variável | Para quê |
+|---|---|
+| `TUYA_ACCESS_ID` | Access ID / Client ID do projeto |
+| `TUYA_ACCESS_SECRET` | Access Secret / Client Secret do projeto |
+| `TUYA_REGION` | Data center: `us` (padrão), `eu`, `cn`, `in`, `sg`... |
+
+A porta do painel fica em `PORTA`, no `docker-compose.yml`.
+
+## Rodar
+
+```bash
+docker compose up -d --build
+```
+
+O container usa a rede do host (`network_mode: host`) para receber os broadcasts dos dispositivos.
+
+Depois de subir, abra o painel e clique em **Sincronizar nuvem**. Os dispositivos aparecem assim que o broadcast de cada um chega, em poucos segundos.
+
+Para desenvolver sem Docker:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+set -a; . ./.env; set +a
+PORTA=8000 .venv/bin/gunicorn -c gunicorn.conf.py 'app.web:create_app()'
+```
+
+## API
+
+Todas as respostas são JSON. Nenhuma resposta inclui as chaves locais.
+
+| Método | Caminho | O que faz |
+|---|---|---|
+| `GET` | `/api/dispositivos` | Lista os dispositivos com o estado atual (`?estado=0` não consulta os dispositivos) |
+| `GET` | `/api/dispositivos/<id>` | Um dispositivo com o estado |
+| `PATCH` | `/api/dispositivos/<id>` | Renomeia: `{"nome": "Sala", "canais": {"1": "Luz", "2": "LED"}}` |
+| `POST` | `/api/dispositivos/<id>/canais/<dp>` | `{"acao": "ligar" \| "desligar" \| "alternar"}` ou `{"ligado": true}` |
+| `POST` | `/api/sincronizar` | Busca dispositivos e chaves na nuvem |
+| `GET` | `/api/regras` | Lista as regras, com o resultado da última execução |
+| `POST` | `/api/regras` | Cria: `{"nome": "Noite", "dispositivo": "<id>", "dp": "2", "acao": "ligar", "hora": "18:30", "dias": [0,1,2,3,4]}` |
+| `PUT` | `/api/regras/<id>` | Altera campos (ex.: `{"ativa": false}`) |
+| `DELETE` | `/api/regras/<id>` | Apaga |
+| `POST` | `/api/regras/<id>/executar` | Executa a regra agora |
+| `GET` | `/health` | Verificação de saúde |
+
+`dias`: 0 = segunda ... 6 = domingo. Os horários seguem o fuso do container (`TZ` no `Dockerfile`).
+
+Exemplo:
+
+```bash
+curl -X POST http://<servidor>:<porta>/api/dispositivos/eb0000000000000000abcd/canais/1 \
+  -H 'Content-Type: application/json' -d '{"acao": "alternar"}'
+```
+
+## Testes
+
+```bash
+.venv/bin/python -m pytest
+```
+
+Os testes usam dispositivos e nuvem falsos. Não acessam a rede.
