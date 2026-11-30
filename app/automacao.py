@@ -54,16 +54,19 @@ def regras_do_minuto(regras, momento):
 class Automacao(threading.Thread):
     MAX_ATRASO = 5  # minutos que ainda são executados se o processo atrasar
 
-    def __init__(self, store, controle):
+    def __init__(self, store, controle, monitor=None):
         super().__init__(daemon=True, name='automacao')
         self.store = store
         self.controle = controle
+        self.monitor = monitor
         self.ultimas = {}  # id da regra -> {'em': iso, 'ok': bool, 'erro': str|None}
         self._parar = threading.Event()
 
     def executar(self, regra):
         try:
-            self.controle.definir(regra['dispositivo'], regra['dp'], regra['acao'] == 'ligar')
+            leitura = self.controle.definir(regra['dispositivo'], regra['dp'], regra['acao'] == 'ligar')
+            if self.monitor:
+                self.monitor.apos_comando(regra['dispositivo'], leitura)
             res = {'ok': True, 'erro': None}
         except Exception as e:  # dispositivo fora do ar, chave trocada etc.
             res = {'ok': False, 'erro': str(e) or e.__class__.__name__}

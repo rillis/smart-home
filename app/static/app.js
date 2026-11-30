@@ -56,7 +56,7 @@ function relogio() {
 function statusGeral() {
     const el = $('status-geral');
     const total = dispositivos.length;
-    const on = dispositivos.filter((d) => d.estado && d.estado.online).length;
+    const on = dispositivos.filter((d) => d.estado && d.estado.status === 'online').length;
     const acesas = dispositivos.reduce((n, d) => n + Object.values((d.estado || {}).canais || {}).filter((v) => v === true).length, 0);
     const cls = !total ? 'border-gray-700 text-gray-400' : on === total
         ? 'border-emerald-500/40 bg-emerald-900/30 text-emerald-300'
@@ -88,17 +88,20 @@ let tipos = Object.keys(TIPO);
 const infoTipo = (t) => TIPO[t] || { icone: '⚡', nome: t };
 
 function botaoCanal(d, c) {
-    const est = d.estado || { online: false, canais: {} };
+    const est = d.estado || { status: 'offline', canais: {} };
     const ligado = est.canais[c.dp] === true;
     const chave = `${d.id}|${c.dp}`;
     const ocupado = ocupados.has(chave);
+    const usavel = est.status !== 'offline';
     const base = 'canal w-full flex items-center gap-3 p-3 rounded-lg border text-left transition-all';
-    const cls = !est.online
+    const cls = !usavel
         ? 'border-gray-700/50 bg-gray-900/40 text-gray-500 cursor-not-allowed'
+        : est.status === 'instavel'
+            ? `border-yellow-500/30 bg-gray-900 text-gray-400 hover:border-yellow-400 ${ligado ? 'opacity-80' : ''}`
         : ligado
             ? 'border-amber-400/60 bg-amber-400/15 text-amber-100 shadow-lg shadow-amber-500/10 hover:border-amber-300'
             : 'border-gray-700 bg-gray-900 text-gray-300 hover:border-blue-500 hover:text-blue-300';
-    return `<button data-dev="${esc(d.id)}" data-dp="${esc(c.dp)}" data-ligado="${ligado}" ${est.online && !ocupado ? '' : 'disabled'}
+    return `<button data-dev="${esc(d.id)}" data-dp="${esc(c.dp)}" data-ligado="${ligado}" ${usavel && !ocupado ? '' : 'disabled'}
         class="${base} ${cls} ${ocupado ? 'pulsar' : ''}" title="${ligado ? 'Desligar' : 'Ligar'}">
         <span class="text-xl ${ligado ? '' : 'grayscale opacity-50'}" title="${esc(infoTipo(c.tipo).nome)}">${infoTipo(c.tipo).icone}</span>
         <span class="flex-1 min-w-0 leading-tight">
@@ -111,17 +114,50 @@ function botaoCanal(d, c) {
     </button>`;
 }
 
+const hora = (iso) => (iso ? iso.slice(11, 16) : '');
+function duracaoTexto(seg) {
+    if (seg == null) return '';
+    if (seg < 60) return `${seg}s`;
+    const m = Math.round(seg / 60);
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+}
+
+function linhaStatus(d, est) {
+    if (est.status === 'online') return `${esc(d.ip)} · v${esc(d.versao)}`;
+    if (est.status === 'instavel') return `sem resposta desde ${hora(est.fora_desde)} · mostrando o último estado`;
+    return est.fora_desde ? `fora do ar desde ${hora(est.fora_desde)}` : esc(est.erro || 'sem resposta');
+}
+
+// tag de status com o número de quedas do dia; clicar abre o histórico
+function tagStatus(d, est) {
+    const [nivel, texto] = est.status === 'online' ? ['ok', 'online']
+        : est.status === 'instavel' ? ['aviso', 'instável'] : ['erro', 'offline'];
+    const q = d.quedas || {};
+    const u = q.ultima;
+    let dica = est.status === 'online' ? '' : (est.erro || '');
+    if (q.hoje) {
+        const fim = u && u.fim ? ` (${duracaoTexto(u.segundos)})` : ' (em andamento)';
+        dica = `Caiu ${q.hoje}× hoje · última às ${hora(u && u.inicio)}${fim}${dica ? '\n' + dica : ''}`;
+    }
+    dica = `${dica ? dica + '\n' : ''}Clique para ver o histórico de quedas`;
+    const numero = q.hoje
+        ? `<span class="ml-1.5 px-1.5 rounded-full bg-black/30 tabular-nums">${q.hoje}</span>` : '';
+    return `<button data-historico="${esc(d.id)}" title="${esc(dica)}"
+        class="inline-flex items-center whitespace-nowrap text-xs font-semibold px-2 py-0.5 rounded ${COR[nivel]} hover:brightness-125">${texto}${numero}</button>`;
+}
+
 function cartao(d) {
-    const est = d.estado || { online: false, canais: {}, erro: 'sem leitura' };
-    const status = est.online ? selo('ok', 'online') : selo('erro', 'offline', est.erro || '');
+    const est = d.estado || { status: 'offline', canais: {}, erro: 'sem leitura' };
+    const status = tagStatus(d, est);
+    const borda = est.status === 'online' ? 'border-gray-700' : est.status === 'instavel' ? 'border-yellow-500/30' : 'border-red-500/30';
     const canais = d.canais.length
         ? d.canais.map((c) => botaoCanal(d, c)).join('')
         : '<p class="text-sm text-gray-500">Nenhum botão reconhecido.</p>';
-    return `<div class="flex flex-col gap-3 bg-gray-800 p-4 rounded-xl border ${est.online ? 'border-gray-700' : 'border-red-500/30'}">
+    return `<div class="flex flex-col gap-3 bg-gray-800 p-4 rounded-xl border ${borda}">
         <div class="flex items-center gap-3">
             <div class="min-w-0 flex-1">
                 <h3 class="font-semibold text-gray-100 truncate" title="${esc(d.produto || '')}">${esc(d.nome)}</h3>
-                <p class="text-xs text-gray-500 truncate">${est.online ? `${esc(d.ip)} · v${esc(d.versao)}` : esc(est.erro || 'sem resposta')}</p>
+                <p class="text-xs text-gray-500 truncate" title="${esc(est.erro || '')}">${linhaStatus(d, est)}</p>
             </div>
             ${status}
             <button class="btn-mini" data-renomear="${esc(d.id)}" title="Editar nomes e tipos">✎</button>
@@ -159,6 +195,8 @@ async function carregarDispositivos() {
 $('dispositivos').addEventListener('click', async (ev) => {
     const ren = ev.target.closest('[data-renomear]');
     if (ren) return abrirRenomear(ren.dataset.renomear);
+    const hist = ev.target.closest('[data-historico]');
+    if (hist) return abrirHistorico(hist.dataset.historico);
     const b = ev.target.closest('button.canal');
     if (!b || b.disabled) return;
     const d = dispositivos.find((x) => x.id === b.dataset.dev);
@@ -169,10 +207,31 @@ $('dispositivos').addEventListener('click', async (ev) => {
         d.estado = await api('POST', `/api/dispositivos/${d.id}/canais/${b.dataset.dp}`, { ligado: b.dataset.ligado !== 'true' });
     } catch (e) {
         toast(`${d.nome}: ${e.message}`, false);
+        carregarDispositivos();
     }
     ocupados.delete(chave);
     renderDispositivos();
 });
+
+// ---------- Histórico de quedas ----------
+async function abrirHistorico(id) {
+    const d = dispositivos.find((x) => x.id === id);
+    $('historico-titulo').textContent = `Quedas · ${d ? d.nome : ''}`;
+    $('historico-lista').innerHTML = '<p class="text-sm text-gray-500">Carregando…</p>';
+    $('modal-historico').classList.remove('hidden');
+    try {
+        const { eventos } = await api('GET', `/api/historico?dispositivo=${encodeURIComponent(id)}&limite=50`);
+        $('historico-lista').innerHTML = eventos.length ? eventos.map((e) => `
+            <div class="flex items-center gap-3 py-2 border-b border-gray-700/60 text-sm">
+                <span class="tabular-nums text-gray-300 w-28 shrink-0">${esc(e.inicio.slice(8, 10))}/${esc(e.inicio.slice(5, 7))} ${hora(e.inicio)}</span>
+                <span class="flex-1 text-gray-400 truncate" title="${esc(e.erro || '')}">${esc(e.erro || '')}</span>
+                ${e.fim ? selo('neutro', duracaoTexto(e.segundos)) : selo('erro', 'em andamento')}
+            </div>`).join('') : '<p class="text-sm text-gray-500">Nenhuma queda registrada.</p>';
+    } catch (e) {
+        $('historico-lista').innerHTML = `<p class="text-sm text-red-300">${esc(e.message)}</p>`;
+    }
+}
+$('historico-fechar').addEventListener('click', () => $('modal-historico').classList.add('hidden'));
 
 // ---------- Renomear ----------
 let renomeando = null;
@@ -358,14 +417,27 @@ $('form-rotina').addEventListener('submit', async (ev) => {
 
 // fecha modais com Esc ou clicando fora
 document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') ['modal', 'modal-nome'].forEach((id) => $(id).classList.add('hidden'));
+    if (e.key === 'Escape') ['modal', 'modal-nome', 'modal-historico'].forEach((id) => $(id).classList.add('hidden'));
 });
-['modal', 'modal-nome'].forEach((id) => $(id).addEventListener('click', (e) => {
+['modal', 'modal-nome', 'modal-historico'].forEach((id) => $(id).addEventListener('click', (e) => {
     if (e.target.id === id) $(id).classList.add('hidden');
 }));
 
 // ---------- Topo: ações ----------
-$('btn-atualizar').addEventListener('click', () => { carregarDispositivos(); carregarRotinas(); });
+$('btn-atualizar').addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    b.classList.add('pulsar');
+    try {
+        await api('POST', '/api/atualizar');
+    } catch (e) {
+        toast(e.message, false);
+    }
+    await carregarDispositivos();
+    carregarRotinas();
+    b.disabled = false;
+    b.classList.remove('pulsar');
+});
 
 $('btn-sincronizar').addEventListener('click', async (ev) => {
     const b = ev.currentTarget;
@@ -391,4 +463,4 @@ abrirAba(location.hash.slice(1));
 relogio();
 setInterval(relogio, 1000);
 carregarDispositivos().then(carregarRotinas);
-setInterval(() => { if (!document.hidden && !ocupados.size) carregarDispositivos(); }, 15000);
+setInterval(() => { if (!document.hidden && !ocupados.size) carregarDispositivos(); }, 10000);

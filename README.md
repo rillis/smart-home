@@ -15,6 +15,9 @@ Por trás:
 
 - **Sincronizar nuvem**: busca na plataforma de desenvolvedor da Tuya os dispositivos da conta Smart Life ligada ao projeto, a chave local de cada um e quais funções são botões (`switch_1`, `switch_2`, `switch_led`...). Guarda tudo em `data/dispositivos.json`.
 - **Descoberta**: os dispositivos Tuya mandam broadcasts UDP na rede local a cada poucos segundos. O serviço escuta esses broadcasts para descobrir o IP e a versão do protocolo de cada um, sem precisar configurar nada.
+- **Leitura central**: a cada 20 segundos o serviço lê todos os dispositivos e guarda o último estado. O painel e a API mostram esse resultado, então o número de conexões com os dispositivos não depende de quantas abas estão abertas. O botão **↻ Atualizar** lê todos na hora.
+- **Status**: `online`; `instavel` quando o dispositivo deixou de responder há pouco (até 3 leituras seguidas), mostrando o último estado conhecido; e `offline` depois disso.
+- **Quedas**: cada vez que um dispositivo online para de responder, o serviço registra a hora em que caiu e quanto tempo levou para voltar, em `data/historico.json`. A tag de status do cartão (online, instável ou offline) mostra quantas vezes ele caiu no dia, e um clique nela abre o histórico num modal. Isso ajuda a ver se o problema é de Wi-Fi num cômodo ou num horário.
 - **Controle**: liga e desliga cada botão pela rede local.
 - **Rotinas**: regras do tipo "ligar o botão X às 18:30, de segunda a sexta", guardadas em `data/regras.json`. Cada regra roda uma vez no minuto marcado.
 
@@ -59,12 +62,14 @@ PORTA=8000 .venv/bin/gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 
 ## API
 
-Todas as respostas são JSON. Cada botão (`canais`) vem com `dp`, `tipo`, `nome_proprio` (o nome definido, vazio se nenhum) e `nome` (o próprio ou, sem ele, o nome do tipo). O tipo padrão é `tomada` para tomadas e `luz` para o resto, e a lista de tipos aceitos vem em `tipos`, no `GET /api/dispositivos`.
+Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`online`, `instavel` ou `offline`), `canais` (`{dp: true/false}`, o último conhecido quando fora do ar), `lido_em`, `ultimo_ok_em` e `fora_desde`. Cada botão (`canais`) vem com `dp`, `tipo`, `nome_proprio` (o nome definido, vazio se nenhum) e `nome` (o próprio ou, sem ele, o nome do tipo). O tipo padrão é `tomada` para tomadas e `luz` para o resto, e a lista de tipos aceitos vem em `tipos`, no `GET /api/dispositivos`.
 
 | Método | Caminho | O que faz |
 |---|---|---|
-| `GET` | `/api/dispositivos` | Lista os dispositivos com o estado atual (`?estado=0` não consulta os dispositivos) |
-| `GET` | `/api/dispositivos/<id>` | Um dispositivo com o estado |
+| `GET` | `/api/dispositivos` | Lista os dispositivos com o último estado lido e o resumo de quedas do dia (`?ao_vivo=1` lê na hora; `?estado=0` não traz estado) |
+| `POST` | `/api/atualizar` | Lê todos os dispositivos na hora e devolve a lista |
+| `GET` | `/api/dispositivos/<id>` | Um dispositivo com o estado (`?ao_vivo=1` lê na hora) |
+| `GET` | `/api/historico` | Quedas registradas, da mais recente para a mais antiga (`?dispositivo=<id>`, `?limite=50`) |
 | `PATCH` | `/api/dispositivos/<id>` | Renomeia e define o tipo de cada botão (`"nome": ""` apaga o nome do botão): `{"nome": "Sala", "canais": {"1": {"nome": "Luz", "tipo": "luz"}, "2": {"nome": "LED", "tipo": "led"}}}` |
 | `POST` | `/api/dispositivos/<id>/canais/<dp>` | `{"acao": "ligar" \| "desligar" \| "alternar"}` ou `{"ligado": true}` |
 | `POST` | `/api/sincronizar` | Busca dispositivos e chaves na nuvem |

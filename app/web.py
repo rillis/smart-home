@@ -6,6 +6,7 @@ from .automacao import Automacao, RegraInvalida, validar
 from .config import Config
 from .descoberta import Descoberta
 from .local import CanalInexistente, Controle, ErroDispositivo
+from .monitor import Monitor
 from .nuvem import NOMES_TIPO, TIPOS, ErroNuvem, sincronizar, tipo_padrao
 from .store import Store
 
@@ -47,14 +48,16 @@ def create_app(config=None, controle=None, iniciar_threads=True):
     config = config or Config.do_ambiente()
     store = Store(config.pasta_dados)
     controle = controle or Controle(store)
-    automacao = Automacao(store, controle)
+    monitor = Monitor(store, controle)
+    automacao = Automacao(store, controle, monitor)
 
     app = Flask(__name__)
     app.json.ensure_ascii = False
-    app.config.update(STORE=store, CONTROLE=controle, AUTOMACAO=automacao, SMART_CONFIG=config)
+    app.config.update(STORE=store, CONTROLE=controle, MONITOR=monitor, AUTOMACAO=automacao, SMART_CONFIG=config)
 
     if iniciar_threads:
         Descoberta(store).start()
+        monitor.start()
         automacao.start()
 
     def erro(msg, status):
@@ -70,17 +73,27 @@ def create_app(config=None, controle=None, iniciar_threads=True):
 
     # dispositivos
 
-    @app.get('/api/dispositivos')
-    def listar():
+    def _lista(ao_vivo=False, com_estado=True):
         devs = store.dispositivos()
         saida = [_publico(d) for d in devs.values()]
-        if request.args.get('estado') != '0':
-            estados = controle.estados(list(devs))
+        if com_estado:
+            estados = monitor.ler(list(devs)) if ao_vivo else monitor.estados(list(devs))
+            eventos = store.historico()
             for d in saida:
                 d['estado'] = estados.get(d['id'])
+                d['quedas'] = monitor.resumo_quedas(d['id'], eventos)
         saida.sort(key=lambda d: (d['nome'] or '').lower())
         return jsonify({'dispositivos': saida, 'tipos': [{'id': t, 'nome': NOMES_TIPO[t]} for t in TIPOS],
                         'nuvem_configurada': config.nuvem_configurada})
+
+    @app.get('/api/dispositivos')
+    def listar():
+        # estado do cache da leitura central; ?ao_vivo=1 lê na hora, ?estado=0 não traz estado
+        return _lista(ao_vivo=request.args.get('ao_vivo') == '1', com_estado=request.args.get('estado') != '0')
+
+    @app.post('/api/atualizar')
+    def atualizar():
+        return _lista(ao_vivo=True)
 
     @app.get('/api/dispositivos/<dev_id>')
     def detalhe(dev_id):
@@ -88,8 +101,21 @@ def create_app(config=None, controle=None, iniciar_threads=True):
         if dev is None:
             return erro('dispositivo não encontrado', 404)
         d = _publico(dev)
-        d['estado'] = controle.estado(dev_id)
+        d['estado'] = (monitor.ler([dev_id]) if request.args.get('ao_vivo') == '1' else monitor.estados([dev_id]))[dev_id]
+        d['quedas'] = monitor.resumo_quedas(dev_id)
         return jsonify(d)
+
+    @app.get('/api/historico')
+    def historico():
+        eventos = store.historico()
+        dev_id = request.args.get('dispositivo')
+        if dev_id:
+            eventos = [e for e in eventos if e['dispositivo'] == dev_id]
+        try:
+            limite = max(1, min(500, int(request.args.get('limite', 50))))
+        except ValueError:
+            limite = 50
+        return jsonify({'eventos': list(reversed(eventos))[:limite]})
 
     @app.patch('/api/dispositivos/<dev_id>')
     def renomear(dev_id):
@@ -126,18 +152,22 @@ def create_app(config=None, controle=None, iniciar_threads=True):
         dados = request.get_json(silent=True) or {}
         ligado = _ligado(dados)
         if ligado is None and dados.get('acao') == 'alternar':
-            atual = controle.estado(dev_id)
+            atual = monitor.estado(dev_id)
+            if not atual or not atual['online']:
+                atual = monitor.ler([dev_id])[dev_id]
             if not atual['online']:
-                return erro(atual['erro'], 502)
+                return erro(atual['erro'] or 'fora do ar', 502)
             ligado = not atual['canais'].get(dp)
         if ligado is None:
             return erro('envie {"acao": "ligar" | "desligar" | "alternar"} ou {"ligado": true|false}', 400)
         try:
-            return jsonify(controle.definir(dev_id, dp, ligado))
+            leitura = controle.definir(dev_id, dp, ligado)
         except CanalInexistente as e:
             return erro(str(e), 404)
         except ErroDispositivo as e:
+            monitor.apos_falha(dev_id, str(e))
             return erro(str(e), 502)
+        return jsonify(monitor.apos_comando(dev_id, leitura))
 
     @app.post('/api/sincronizar')
     def sincronizar_nuvem():

@@ -71,3 +71,10 @@ class Store:
 
     def salvar_regras(self, regras):
         self._gravar('regras.json', regras)
+
+    # histórico de quedas: [{dispositivo, inicio, fim, segundos, erro}]
+    def historico(self):
+        return self._ler('historico.json', [])
+
+    def salvar_historico(self, eventos):
+        self._gravar('historico.json', eventos)
