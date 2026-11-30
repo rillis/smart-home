@@ -6,7 +6,7 @@ from .automacao import Automacao, RegraInvalida, validar
 from .config import Config
 from .descoberta import Descoberta
 from .local import CanalInexistente, Controle, ErroDispositivo
-from .nuvem import TIPOS, ErroNuvem, sincronizar, tipo_padrao
+from .nuvem import NOMES_TIPO, TIPOS, ErroNuvem, sincronizar, tipo_padrao
 from .store import Store
 
 logging.basicConfig(level=logging.WARNING, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
@@ -23,9 +23,15 @@ def _publico(dev):
         'ip': dev.get('ip'),
         'versao': dev.get('versao'),
         'visto_em': dev.get('visto_em'),
-        'canais': [{'dp': c['dp'], 'nome': c['nome'], 'tipo': c.get('tipo') or tipo_padrao(dev.get('categoria'))}
-                   for c in dev.get('canais', [])],
+        'canais': [_canal_publico(dev, c) for c in dev.get('canais', [])],
     }
+
+
+def _canal_publico(dev, c):
+    tipo = c.get('tipo') or tipo_padrao(dev.get('categoria'))
+    proprio = c.get('nome') or ''
+    # nome: o que mostrar (o próprio ou o do tipo); nome_proprio: o que foi definido, vazio se nenhum
+    return {'dp': c['dp'], 'nome': proprio or NOMES_TIPO.get(tipo, tipo), 'nome_proprio': proprio, 'tipo': tipo}
 
 
 def _ligado(dados):
@@ -73,7 +79,8 @@ def create_app(config=None, controle=None, iniciar_threads=True):
             for d in saida:
                 d['estado'] = estados.get(d['id'])
         saida.sort(key=lambda d: (d['nome'] or '').lower())
-        return jsonify({'dispositivos': saida, 'tipos': list(TIPOS), 'nuvem_configurada': config.nuvem_configurada})
+        return jsonify({'dispositivos': saida, 'tipos': [{'id': t, 'nome': NOMES_TIPO[t]} for t in TIPOS],
+                        'nuvem_configurada': config.nuvem_configurada})
 
     @app.get('/api/dispositivos/<dev_id>')
     def detalhe(dev_id):
@@ -102,8 +109,8 @@ def create_app(config=None, controle=None, iniciar_threads=True):
                 m = mudancas.get(c['dp'])
                 if not m:
                     continue
-                if str(m.get('nome') or '').strip():
-                    c['nome'] = str(m['nome']).strip()[:60]
+                if 'nome' in m:  # vazio apaga o nome e o painel passa a mostrar o do tipo
+                    c['nome'] = str(m['nome'] or '').strip()[:60]
                 if m.get('tipo'):
                     c['tipo'] = m['tipo']
 

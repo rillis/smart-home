@@ -49,8 +49,8 @@ def dispositivo_base(**extra):
     d = {
         'id': DEV_ID, 'nome': 'Sala', 'apelido': '', 'chave': 'chave-local', 'categoria': 'kg',
         'produto': 'Interruptor', 'mac': '', 'ip': '10.0.0.50', 'versao': '3.4', 'visto_em': None,
-        'canais': [{'dp': '1', 'codigo': 'switch_1', 'nome': 'Botão 1'},
-                   {'dp': '2', 'codigo': 'switch_2', 'nome': 'Botão 2'}],
+        'canais': [{'dp': '1', 'codigo': 'switch_1', 'nome': ''},
+                   {'dp': '2', 'codigo': 'switch_2', 'nome': ''}],
     }
     d.update(extra)
     return d
@@ -123,10 +123,10 @@ def test_renomear(ambiente):
 def test_tipo_dos_botoes(ambiente):
     cliente, store, _ = ambiente
     r = cliente.get('/api/dispositivos?estado=0').get_json()
-    assert 'tomada' in r['tipos']
+    assert {'id': 'tomada', 'nome': 'Tomada'} in r['tipos']
     assert [c['tipo'] for c in r['dispositivos'][0]['canais']] == ['luz', 'luz']  # padrão de interruptor (kg)
     r = cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'canais': {'2': {'nome': 'LED', 'tipo': 'led'}}})
-    assert r.get_json()['canais'][1] == {'dp': '2', 'nome': 'LED', 'tipo': 'led'}
+    assert r.get_json()['canais'][1] == {'dp': '2', 'nome': 'LED', 'nome_proprio': 'LED', 'tipo': 'led'}
     assert cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'canais': {'1': {'tipo': 'foguete'}}}).status_code == 400
     assert store.dispositivo(DEV_ID)['canais'][0].get('tipo') is None  # o PATCH inválido não gravou nada
 
@@ -147,7 +147,7 @@ def test_sincronizar_mantem_dados_locais(tmp_path):
     assert resumo == {'novos': ['Novo'], 'atualizados': ['Sala nuvem'], 'removidos': ['Antigo'], 'ignorados': ['Sensor']}
     d = store.dispositivo(DEV_ID)
     assert d['chave'] == 'nova-chave' and d['ip'] == '10.0.0.50' and d['apelido'] == 'Escritório'
-    assert [(c['dp'], c['nome'], c['tipo']) for c in d['canais']] == [('1', 'Luz', 'led'), ('2', 'Botão 2', 'luz')]
+    assert [(c['dp'], c['nome'], c['tipo']) for c in d['canais']] == [('1', 'Luz', 'led'), ('2', '', 'luz')]
 
 
 def test_atualizar_rede(tmp_path):
@@ -193,3 +193,13 @@ def test_automacao_executa(ambiente):
     auto.processar(datetime(2026, 11, 30, 18, 30))
     assert falso.estados['1'] is True
     assert auto.ultimas[regra['id']]['ok'] is True
+
+
+def test_nome_do_botao_opcional(ambiente):
+    cliente, store, _ = ambiente
+    canais = cliente.get('/api/dispositivos?estado=0').get_json()['dispositivos'][0]['canais']
+    assert canais[0] == {'dp': '1', 'nome': 'Luz', 'nome_proprio': '', 'tipo': 'luz'}  # sem nome: o do tipo
+    cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'canais': {'1': {'nome': 'Lustre', 'tipo': 'luz'}}})
+    r = cliente.patch(f'/api/dispositivos/{DEV_ID}', json={'canais': {'1': {'nome': '', 'tipo': 'tomada'}}})
+    assert r.get_json()['canais'][0] == {'dp': '1', 'nome': 'Tomada', 'nome_proprio': '', 'tipo': 'tomada'}
+    assert store.dispositivo(DEV_ID)['canais'][0]['nome'] == ''

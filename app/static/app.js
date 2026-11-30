@@ -103,7 +103,7 @@ function botaoCanal(d, c) {
         <span class="text-xl ${ligado ? '' : 'grayscale opacity-50'}" title="${esc(infoTipo(c.tipo).nome)}">${infoTipo(c.tipo).icone}</span>
         <span class="flex-1 min-w-0 leading-tight">
             <span class="block font-medium truncate">${esc(c.nome)}</span>
-            <span class="block text-xs opacity-60">${esc(infoTipo(c.tipo).nome)}</span>
+            ${c.nome_proprio ? `<span class="block text-xs opacity-60">${esc(infoTipo(c.tipo).nome)}</span>` : ''}
         </span>
         <span class="relative w-10 h-5 rounded-full shrink-0 transition-colors ${ligado ? 'bg-amber-400' : 'bg-gray-700'}">
             <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${ligado ? 'left-5' : 'left-0.5'}"></span>
@@ -142,7 +142,10 @@ async function carregarDispositivos() {
     try {
         const r = await api('GET', '/api/dispositivos');
         dispositivos = r.dispositivos;
-        if (r.tipos) tipos = r.tipos;
+        if (r.tipos) {
+            tipos = r.tipos.map((t) => t.id);
+            r.tipos.forEach((t) => { if (TIPO[t.id]) TIPO[t.id].nome = t.nome; else TIPO[t.id] = { icone: '⚡', nome: t.nome }; });
+        }
         carregadoEm = Date.now();
         aviso(r.nuvem_configurada ? '' : 'Credenciais da Tuya não configuradas no .env: a sincronização com a nuvem não vai funcionar.');
         renderDispositivos();
@@ -181,11 +184,16 @@ function abrirRenomear(id) {
     f.nome.value = renomeando.nome;
     $('nomes-canais').innerHTML = renomeando.canais.map((c, i) => `
         <div class="grid grid-cols-[1fr_9rem] gap-2" data-dp="${esc(c.dp)}">
-            <label class="text-sm text-gray-400">Botão ${i + 1}<input name="canal-nome" maxlength="60" class="campo mt-1" value="${esc(c.nome)}"></label>
+            <label class="text-sm text-gray-400">Botão ${i + 1} <span class="text-gray-500">(opcional)</span><input name="canal-nome" maxlength="60" class="campo mt-1" value="${esc(c.nome_proprio)}" placeholder="${esc(infoTipo(c.tipo).nome)}"></label>
             <label class="text-sm text-gray-400">Tipo<select name="canal-tipo" class="campo mt-1">
                 ${tipos.map((t) => `<option value="${esc(t)}" ${t === c.tipo ? 'selected' : ''}>${infoTipo(t).icone} ${esc(infoTipo(t).nome)}</option>`).join('')}
             </select></label>
         </div>`).join('');
+    // sem nome próprio, o botão usa o nome do tipo: o placeholder acompanha o tipo escolhido
+    $('nomes-canais').querySelectorAll('[data-dp]').forEach((linha) => {
+        const sel = linha.querySelector('[name=canal-tipo]');
+        sel.addEventListener('change', () => { linha.querySelector('[name=canal-nome]').placeholder = infoTipo(sel.value).nome; });
+    });
     $('nome-nuvem').textContent = `Nome no app: ${renomeando.nome_nuvem} · ${renomeando.produto || ''}`;
     $('modal-nome').classList.remove('hidden');
     f.nome.focus();

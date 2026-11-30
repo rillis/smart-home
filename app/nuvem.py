@@ -10,8 +10,9 @@ log = logging.getLogger(__name__)
 CODIGO_CANAL = re.compile(r'^(switch(_\d+)?|switch_led(_\d+)?)$')
 
 
-# o que cada botão controla; usado nos ícones e nos atalhos por tipo
-TIPOS = ('luz', 'led', 'tomada', 'ventilador', 'outro')
+# o que cada botão controla; usado nos ícones, nos atalhos por tipo e como nome quando o botão não tem um
+NOMES_TIPO = {'luz': 'Luz', 'led': 'LED', 'tomada': 'Tomada', 'ventilador': 'Ventilador', 'outro': 'Outro'}
+TIPOS = tuple(NOMES_TIPO)
 # tipo inicial pela categoria da Tuya: tomadas (cz, pc) e o resto como luz
 TIPO_POR_CATEGORIA = {'cz': 'tomada', 'pc': 'tomada'}
 
@@ -31,12 +32,11 @@ def _canais(mapa, anteriores, categoria=''):
         codigo = info.get('code', '')
         if info.get('type') != 'Boolean' or not CODIGO_CANAL.match(codigo):
             continue
-        numero = len(canais) + 1
         anterior = antes.get(str(dp), {})
         canais.append({
             'dp': str(dp),
             'codigo': codigo,
-            'nome': anterior.get('nome') or f'Botão {numero}',
+            'nome': anterior.get('nome', ''),  # vazio: o painel mostra o nome do tipo
             'tipo': anterior.get('tipo') or tipo_padrao(categoria),
         })
     return canais

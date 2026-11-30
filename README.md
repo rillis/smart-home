@@ -8,7 +8,7 @@ Os comandos vão direto do servidor para o dispositivo, pela rede local. A nuvem
 
 O painel tem duas abas:
 
-- **Dispositivos**: um cartão por dispositivo, com um botão de liga e desliga para cada canal (por exemplo, os dois botões de um interruptor duplo) e o estado atual, que se atualiza sozinho. O lápis renomeia o dispositivo e os botões e define o **tipo** de cada botão (luz, LED, tomada, ventilador ou outro), só no painel, sem mexer no app.
+- **Dispositivos**: um cartão por dispositivo, com um botão de liga e desliga para cada canal (por exemplo, os dois botões de um interruptor duplo) e o estado atual, que se atualiza sozinho. O lápis renomeia o dispositivo e os botões e define o **tipo** de cada botão (luz, LED, tomada, ventilador ou outro), só no painel, sem mexer no app. O nome do botão é opcional: sem ele, o botão aparece com o nome do tipo.
 - **Rotinas**: rotinas por horário, criadas e editadas num modal. Cada uma pode ser pausada ou executada na hora, e mostra o resultado da última execução.
 
 Por trás:
@@ -59,13 +59,13 @@ PORTA=8000 .venv/bin/gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 
 ## API
 
-Todas as respostas são JSON. Cada botão (`canais`) vem com `dp`, `nome` e `tipo`. O tipo padrão é `tomada` para tomadas e `luz` para o resto, e a lista de tipos aceitos vem em `tipos`, no `GET /api/dispositivos`.
+Todas as respostas são JSON. Cada botão (`canais`) vem com `dp`, `tipo`, `nome_proprio` (o nome definido, vazio se nenhum) e `nome` (o próprio ou, sem ele, o nome do tipo). O tipo padrão é `tomada` para tomadas e `luz` para o resto, e a lista de tipos aceitos vem em `tipos`, no `GET /api/dispositivos`.
 
 | Método | Caminho | O que faz |
 |---|---|---|
 | `GET` | `/api/dispositivos` | Lista os dispositivos com o estado atual (`?estado=0` não consulta os dispositivos) |
 | `GET` | `/api/dispositivos/<id>` | Um dispositivo com o estado |
-| `PATCH` | `/api/dispositivos/<id>` | Renomeia e define o tipo de cada botão: `{"nome": "Sala", "canais": {"1": {"nome": "Luz", "tipo": "luz"}, "2": {"nome": "LED", "tipo": "led"}}}` |
+| `PATCH` | `/api/dispositivos/<id>` | Renomeia e define o tipo de cada botão (`"nome": ""` apaga o nome do botão): `{"nome": "Sala", "canais": {"1": {"nome": "Luz", "tipo": "luz"}, "2": {"nome": "LED", "tipo": "led"}}}` |
 | `POST` | `/api/dispositivos/<id>/canais/<dp>` | `{"acao": "ligar" \| "desligar" \| "alternar"}` ou `{"ligado": true}` |
 | `POST` | `/api/sincronizar` | Busca dispositivos e chaves na nuvem |
 | `GET` | `/api/regras` | Lista as regras, com o resultado da última execução |
