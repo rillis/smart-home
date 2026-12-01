@@ -72,6 +72,13 @@ class Store:
     def salvar_regras(self, regras):
         self._gravar('regras.json', regras)
 
+    # configurações do painel: {'tarifa_kwh': float}
+    def config(self):
+        return self._ler('config.json', {})
+
+    def salvar_config(self, config):
+        self._gravar('config.json', config)
+
     # consumo estimado: {id: {dia: wh}}
     def consumo(self):
         return self._ler('consumo.json', {})

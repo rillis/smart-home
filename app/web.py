@@ -1,5 +1,7 @@
+import atexit
 import ipaddress
 import logging
+from datetime import timedelta
 
 from flask import Flask, jsonify, render_template, request
 
@@ -63,6 +65,7 @@ def create_app(config=None, controle=None, iniciar_threads=True):
         Descoberta(store).start()
         controle.iniciar()
         monitor.start()
+        atexit.register(monitor.gravar_consumo)  # não perder o último minuto de consumo ao reiniciar
         automacao.start()
 
     def erro(msg, status):
@@ -252,6 +255,56 @@ def create_app(config=None, controle=None, iniciar_threads=True):
         if regra is None:
             return erro('regra não encontrada', 404)
         return jsonify(automacao.executar(regra))
+
+    # consumo e tarifa
+
+    @app.get('/api/config')
+    def ler_config():
+        return jsonify({'tarifa_kwh': store.config().get('tarifa_kwh', 0)})
+
+    @app.put('/api/config')
+    def salvar_config():
+        dados = request.get_json(silent=True) or {}
+        cfg = store.config()
+        if 'tarifa_kwh' in dados:
+            try:
+                tarifa = float(str(dados['tarifa_kwh']).replace(',', '.'))
+            except (TypeError, ValueError):
+                return erro('tarifa inválida: use um número, ex.: 0,95', 400)
+            if not 0 <= tarifa <= 100:
+                return erro('tarifa fora do intervalo (0 a 100 por kWh)', 400)
+            cfg['tarifa_kwh'] = round(tarifa, 4)
+        store.salvar_config(cfg)
+        return jsonify({'tarifa_kwh': cfg.get('tarifa_kwh', 0)})
+
+    @app.get('/api/consumo/<dev_id>')
+    def consumo(dev_id):
+        dev = store.dispositivo(dev_id)
+        if dev is None:
+            return erro('dispositivo não encontrado', 404)
+        try:
+            n = max(1, min(90, int(request.args.get('dias', 30))))
+        except ValueError:
+            n = 30
+        por_dia = monitor.consumo_por_dia(dev_id)
+        hoje = monitor.relogio().date()
+        tarifa = float(store.config().get('tarifa_kwh', 0) or 0)
+        dias = []
+        for i in range(n - 1, -1, -1):
+            dia = (hoje - timedelta(days=i)).isoformat()
+            if dia in por_dia:
+                kwh = round(por_dia[dia] / 1000, 3)
+                dias.append({'dia': dia, 'kwh': kwh, 'custo': round(kwh * tarifa, 2), 'parcial': i == 0})
+        total = round(sum(d['kwh'] for d in dias), 3)
+        completos = [d['kwh'] for d in dias if not d['parcial']]
+        # média só com dias inteiros; se ainda não houver nenhum, usa o de hoje (parcial)
+        media = round(sum(completos) / len(completos), 3) if completos else (dias[-1]['kwh'] if dias else 0)
+        return jsonify({
+            'dispositivo': dev_id, 'tarifa_kwh': tarifa, 'dias': dias,
+            'total_kwh': total, 'total_custo': round(sum(d['custo'] for d in dias), 2),  # bate com a soma da tabela
+            'media_kwh': media, 'media_so_parcial': not completos,
+            'projecao_30_kwh': round(media * 30, 1), 'projecao_30_custo': round(media * 30 * tarifa, 2),
+        })
 
     # atalhos
 

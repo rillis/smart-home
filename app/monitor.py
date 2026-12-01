@@ -97,6 +97,18 @@ class Monitor(threading.Thread):
             self._consumo_gravado = agora
         return round(por_dia[dia] / 1000, 3)
 
+    def gravar_consumo(self):
+        """Grava o consumo acumulado em memória (chamado também ao encerrar o serviço)."""
+        with self._lock:
+            if self._consumo is not None:
+                self.store.salvar_consumo(self._consumo)
+
+    def consumo_por_dia(self, dev_id):
+        """{dia: wh} do aparelho, incluindo o que ainda não foi gravado em disco."""
+        with self._lock:
+            fonte = self._consumo if self._consumo is not None else self.store.consumo()
+            return dict(fonte.get(dev_id, {}))
+
     def estado(self, dev_id):
         with self._lock:
             e = self._cache.get(dev_id)

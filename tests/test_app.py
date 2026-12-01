@@ -547,3 +547,25 @@ def test_consumo_estimado(tmp_path):
         e = mon.ler(atualizar=False)['eb0000000000000tomada1']
     assert e['energia_hoje_kwh'] == round(259.6 * 60 / 3600 / 1000, 3)   # 1 minuto a 259,6 W
     assert store.consumo()['eb0000000000000tomada1']['2026-11-30'] > 0
+
+
+def test_tarifa_e_consumo_por_dia(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({'eb0000000000000tomada1': tomada_base(ip_manual='10.0.0.31', versao='3.5')})
+    store.salvar_consumo({'eb0000000000000tomada1': {'2026-11-28': 4000.0, '2026-11-29': 6000.0, '2026-11-30': 1500.0}})
+    app = create_app(config=Config(pasta_dados=str(tmp_path)),
+                     controle=Controle(store, fabrica=lambda dev: TomadaFalsa('3.5')), iniciar_threads=False)
+    app.config['MONITOR'].relogio = lambda: datetime(2026, 11, 30, 21, 0, 0)
+    c = app.test_client()
+    assert c.get('/api/config').get_json() == {'tarifa_kwh': 0}
+    assert c.put('/api/config', json={'tarifa_kwh': 'abc'}).status_code == 400
+    assert c.put('/api/config', json={'tarifa_kwh': -1}).status_code == 400
+    assert c.put('/api/config', json={'tarifa_kwh': '0,95'}).get_json() == {'tarifa_kwh': 0.95}
+    assert store.config()['tarifa_kwh'] == 0.95                    # fica salvo
+    r = c.get('/api/consumo/eb0000000000000tomada1?dias=7').get_json()
+    assert [(d['dia'], d['kwh'], d['custo'], d['parcial']) for d in r['dias']] == [
+        ('2026-11-28', 4.0, 3.8, False), ('2026-11-29', 6.0, 5.7, False), ('2026-11-30', 1.5, 1.42, True)]
+    assert r['total_kwh'] == 11.5 and r['total_custo'] == 10.92
+    assert r['media_kwh'] == 5.0 and r['media_so_parcial'] is False   # média só dos dias inteiros
+    assert r['projecao_30_kwh'] == 150.0 and r['projecao_30_custo'] == 142.5
+    assert c.get('/api/consumo/naoexiste').status_code == 404

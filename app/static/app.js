@@ -148,16 +148,20 @@ function tagStatus(d, est) {
 
 const num = (v, casas) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 
-function linhaMedidas(est) {
+function linhaMedidas(d, est) {
     const m = est.medidas || {};
-    if (!m.potencia) return '';
+    if (!m.potencia) {
+        return d.tem_medicao
+            ? `<button data-consumo="${esc(d.id)}" class="text-left text-xs text-gray-500 hover:text-blue-400">📊 Ver consumo por dia</button>` : '';
+    }
     const partes = [`<span class="text-gray-100 font-semibold">${num(m.potencia.valor, 1)} W</span>`];
     if (m.corrente) partes.push(`${num(m.corrente.valor, 2)} A`);
     if (m.tensao) partes.push(`${num(m.tensao.valor, 0)} V`);
     const hoje = est.energia_hoje_kwh != null
         ? `<span title="Estimado a partir da potência lida desde a meia-noite">hoje ≈ ${num(est.energia_hoje_kwh, 2)} kWh</span>` : '';
-    return `<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 px-3 py-2 rounded-lg bg-gray-900/60 border border-gray-700/60">
-        <span>⚡ ${partes.join(' · ')}</span>${hoje ? `<span class="ml-auto">${hoje}</span>` : ''}</div>`;
+    return `<button data-consumo="${esc(d.id)}" title="Ver consumo por dia e custo"
+        class="w-full flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-xs text-gray-400 px-3 py-2 rounded-lg bg-gray-900/60 border border-gray-700/60 hover:border-blue-500 transition">
+        <span>⚡ ${partes.join(' · ')}</span><span class="ml-auto flex items-center gap-2">${hoje}<span class="text-blue-400">📊</span></span></button>`;
 }
 
 function cartao(d) {
@@ -177,7 +181,7 @@ function cartao(d) {
             <button class="btn-mini" data-renomear="${esc(d.id)}" title="Editar nomes e tipos">✎</button>
         </div>
         <div class="flex flex-col gap-2">${canais}</div>
-        ${linhaMedidas(est)}
+        ${linhaMedidas(d, est)}
     </div>`;
 }
 
@@ -212,6 +216,8 @@ $('dispositivos').addEventListener('click', async (ev) => {
     if (ren) return abrirRenomear(ren.dataset.renomear);
     const hist = ev.target.closest('[data-historico]');
     if (hist) return abrirHistorico(hist.dataset.historico);
+    const cons = ev.target.closest('[data-consumo]');
+    if (cons) return abrirConsumo(cons.dataset.consumo);
     const b = ev.target.closest('button.canal');
     if (!b || b.disabled) return;
     const d = dispositivos.find((x) => x.id === b.dataset.dev);
@@ -498,6 +504,171 @@ $('btn-sincronizar').addEventListener('click', async (ev) => {
 
 document.querySelectorAll('.aba').forEach((b) => b.addEventListener('click', () => abrirAba(b.dataset.aba)));
 window.addEventListener('hashchange', () => abrirAba(location.hash.slice(1)));
+
+// ---------- Consumo ----------
+const brl = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const diaCurto = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+let consumoDev = null;
+let consumoDias = 30;
+let consumoDados = null;
+
+function passoBonito(max, alvoTicks = 4) {
+    // passo "redondo" (1, 2 ou 5 × 10^n) que dá ~4 linhas de grade
+    const bruto = max / alvoTicks;
+    const pot = 10 ** Math.floor(Math.log10(bruto));
+    const n = bruto / pot;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pot;
+}
+
+function barraArredondada(x, y, w, h, r) {
+    // topo arredondado (4px), base reta na linha de base
+    r = Math.min(r, w / 2, h);
+    return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
+}
+
+function desenharGrafico(dados) {
+    const el = $('consumo-grafico');
+    const dias = dados.dias;
+    if (!dias.length) {
+        el.innerHTML = '<p class="text-sm text-gray-500 py-10 text-center rounded-xl border border-dashed border-gray-700">Ainda sem dados de consumo. A contagem começa quando a tomada fica online no painel.</p>';
+        return;
+    }
+    // desenha na largura real do contêiner: o texto fica sempre com 11px, também no celular
+    const W = Math.max(300, Math.round(el.clientWidth || 640));
+    const H = W < 480 ? 200 : 230, esq = 40, dir = 8, topo = 22, base = 28;
+    const pw = W - esq - dir, ph = H - topo - base;
+    const max = Math.max(...dias.map((d) => d.kwh), 0.001);
+    const passo = passoBonito(max);
+    const teto = Math.ceil(max / passo) * passo;
+    const y = (v) => topo + ph - (v / teto) * ph;
+    const slot = pw / dias.length;
+    const bw = Math.max(2, Math.min(24, slot - 2));          // ≤ 24px, com folga entre barras
+    const casas = Math.max(0, Math.ceil(-Math.log10(passo) - 1e-9));   // 0,005 → 3 casas; 0,5 → 1; 2 → 0
+    // datas espaçadas ~52px, contadas a partir da última (hoje), para nunca encavalar
+    const passoRotulo = Math.max(1, Math.ceil(dias.length / Math.max(2, Math.floor(pw / 52))));
+
+    let grade = '';
+    for (let v = 0; v <= teto + 1e-9; v += passo) {
+        grade += `<line x1="${esq}" x2="${W - dir}" y1="${y(v)}" y2="${y(v)}" stroke="#374151" stroke-width="1"/>
+            <text x="${esq - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#9ca3af">${num(v, casas)}</text>`;
+    }
+    const barras = dias.map((d, i) => {
+        const cx = esq + slot * i + slot / 2;
+        const h = Math.max(0, (d.kwh / teto) * ph);
+        const rot = ((dias.length - 1 - i) % passoRotulo === 0)
+            ? `<text x="${cx}" y="${H - 9}" text-anchor="middle" font-size="11" fill="#9ca3af">${d.parcial ? 'hoje' : diaCurto(d.dia)}</text>` : '';
+        return `<g class="barra" data-i="${i}">
+            <rect x="${esq + slot * i}" y="${topo}" width="${slot}" height="${ph}" fill="transparent"/>
+            ${h > 0 ? `<path d="${barraArredondada(cx - bw / 2, y(d.kwh), bw, h, 4)}" fill="#3b82f6" fill-opacity="${d.parcial ? 0.45 : 1}"/>` : ''}
+            ${rot}</g>`;
+    }).join('');
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="block select-none" role="img"
+        aria-label="Consumo em kWh por dia">${grade}
+        <line x1="${esq}" x2="${W - dir}" y1="${y(0)}" y2="${y(0)}" stroke="#6b7280" stroke-width="1"/>${barras}
+        <text x="${esq - 6}" y="11" text-anchor="end" font-size="11" fill="#6b7280">kWh</text></svg>`;
+
+    // tooltip por barra (mouse e toque)
+    const tip = $('consumo-tooltip');
+    const mostrar = (g) => {
+        const d = dias[Number(g.dataset.i)];
+        el.querySelectorAll('.barra path').forEach((p) => p.setAttribute('fill', '#3b82f6'));
+        const p = g.querySelector('path');
+        if (p) p.setAttribute('fill', '#60a5fa');
+        tip.innerHTML = `<div class="text-gray-400">${diaCurto(d.dia)}${d.parcial ? ' · hoje, até agora' : ''}</div>
+            <div class="text-gray-100 font-semibold">${num(d.kwh, 2)} kWh</div>
+            <div class="text-gray-300">${dados.tarifa_kwh ? brl(d.custo) : 'sem tarifa'}</div>`;
+        tip.classList.remove('hidden');
+        const caixa = el.getBoundingClientRect();
+        const r = g.querySelector('rect').getBoundingClientRect();
+        const x = r.left - caixa.left + r.width / 2;
+        tip.style.left = `${Math.min(Math.max(x - tip.offsetWidth / 2, 0), caixa.width - tip.offsetWidth)}px`;
+        tip.style.top = '-6px';
+    };
+    el.querySelectorAll('.barra').forEach((g) => {
+        g.addEventListener('mouseenter', () => mostrar(g));
+        g.addEventListener('click', () => mostrar(g));
+    });
+    el.querySelector('svg').addEventListener('mouseleave', () => {
+        tip.classList.add('hidden');
+        el.querySelectorAll('.barra path').forEach((p) => p.setAttribute('fill', '#3b82f6'));
+    });
+}
+
+function renderConsumo() {
+    const r = consumoDados;
+    $('consumo-periodos').innerHTML = [7, 30, 90].map((n) =>
+        chipToggle(consumoDias === n, `data-periodo="${n}"`, `${n} dias`)).join('');
+    const semTarifa = !r.tarifa_kwh;
+    const tile = (rotulo, valor, detalhe = '') => `<div class="bg-gray-900/60 border border-gray-700/60 rounded-lg px-3 py-2">
+        <div class="text-xs text-gray-500">${rotulo}</div>
+        <div class="text-lg font-semibold tabular-nums text-gray-100">${valor}</div>
+        ${detalhe ? `<div class="text-xs text-gray-500">${detalhe}</div>` : ''}</div>`;
+    $('consumo-tiles').innerHTML =
+        tile('Total no período', `${num(r.total_kwh, r.total_kwh < 1 ? 3 : 2)} kWh`, `${r.dias.length} dia${r.dias.length === 1 ? '' : 's'} com dados`) +
+        tile('Custo no período', semTarifa ? '—' : brl(r.total_custo), semTarifa ? 'defina a tarifa abaixo' : `${brl(r.tarifa_kwh)} / kWh`) +
+        (r.media_so_parcial
+            ? tile('Média por dia', '—', 'disponível depois de 1 dia completo') +
+              tile('Projeção 30 dias', '—', 'disponível depois de 1 dia completo')
+            : tile('Média por dia', `${num(r.media_kwh, 2)} kWh`, 'só dias completos') +
+              tile('Projeção 30 dias', semTarifa ? `${num(r.projecao_30_kwh, 0)} kWh` : brl(r.projecao_30_custo),
+                  semTarifa ? 'pela média por dia' : `${num(r.projecao_30_kwh, 0)} kWh pela média`));
+    desenharGrafico(r);
+    $('consumo-tabela').innerHTML = r.dias.length ? `<table class="w-full text-sm tabular-nums">
+        <thead><tr class="text-xs text-gray-500"><th class="text-left font-normal py-1">Dia</th><th class="text-right font-normal">kWh</th><th class="text-right font-normal">Custo</th></tr></thead>
+        <tbody>${[...r.dias].reverse().map((d) => `<tr class="border-t border-gray-700/60">
+            <td class="py-1 text-gray-300">${diaCurto(d.dia)}${d.parcial ? ' <span class="text-gray-500">(hoje)</span>' : ''}</td>
+            <td class="text-right">${num(d.kwh, 3)}</td><td class="text-right">${semTarifa ? '—' : brl(d.custo)}</td></tr>`).join('')}</tbody>
+        </table>` : '<p class="text-gray-500">Sem dados.</p>';
+}
+
+async function carregarConsumo() {
+    try {
+        consumoDados = await api('GET', `/api/consumo/${encodeURIComponent(consumoDev)}?dias=${consumoDias}`);
+        renderConsumo();
+    } catch (e) {
+        toast(e.message, false);
+    }
+}
+
+async function abrirConsumo(id) {
+    const d = dispositivos.find((x) => x.id === id);
+    consumoDev = id;
+    $('consumo-titulo').textContent = `Consumo · ${d ? d.nome : ''}`;
+    $('consumo-tooltip').classList.add('hidden');
+    try {
+        const cfg = await api('GET', '/api/config');
+        $('form-tarifa').tarifa.value = cfg.tarifa_kwh ? String(cfg.tarifa_kwh).replace('.', ',') : '';
+    } catch (e) { /* segue sem a tarifa no campo */ }
+    $('modal-consumo').classList.remove('hidden');
+    carregarConsumo();
+}
+
+$('consumo-periodos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-periodo]');
+    if (!b) return;
+    consumoDias = Number(b.dataset.periodo);
+    carregarConsumo();
+});
+$('form-tarifa').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+        const r = await api('PUT', '/api/config', { tarifa_kwh: ev.target.tarifa.value.trim() || 0 });
+        ev.target.tarifa.value = r.tarifa_kwh ? String(r.tarifa_kwh).replace('.', ',') : '';
+        toast(r.tarifa_kwh ? `Tarifa salva: ${brl(r.tarifa_kwh)} por kWh` : 'Tarifa apagada');
+        carregarConsumo();
+    } catch (e) {
+        toast(e.message, false);
+    }
+});
+$('consumo-fechar').addEventListener('click', () => $('modal-consumo').classList.add('hidden'));
+let redesenho = null;
+window.addEventListener('resize', () => {
+    if ($('modal-consumo').classList.contains('hidden') || !consumoDados) return;
+    clearTimeout(redesenho);
+    redesenho = setTimeout(() => desenharGrafico(consumoDados), 150);
+});
+$('modal-consumo').addEventListener('click', (e) => { if (e.target.id === 'modal-consumo') $('modal-consumo').classList.add('hidden'); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal-consumo').classList.add('hidden'); });
 
 // ---------- Atalhos ----------
 const ICONES = ['💡', '🌙', '☀️', '✨', '🔌', '🏠', '🛋️', '🛏️', '🍽️', '🎬', '🚪', '⚡'];

@@ -20,7 +20,7 @@ No topo da aba Dispositivos ficam os **atalhos**: botões que ligam, desligam ou
 
 Desligar um botão do tipo **tomada** sempre pede confirmação: na chave do cartão, num atalho que vai desligá-la, ao salvar uma rotina que a desliga e ao testar essa rotina.
 
-Tomadas com leitura de consumo mostram no cartão a potência, a corrente e a tensão, e uma estimativa do consumo do dia em kWh, calculada a partir da potência lida.
+Tomadas com leitura de consumo mostram no cartão a potência, a corrente e a tensão, e uma estimativa do consumo do dia em kWh, calculada a partir da potência lida. Clicando nessa linha, abre o **consumo por dia**: um gráfico de barras dos últimos 7, 30 ou 90 dias (o dia de hoje aparece mais claro, porque ainda está em andamento), o total e o custo do período, a média por dia e uma projeção de 30 dias. A **tarifa** (R$ por kWh) é definida ali mesmo e fica salva em `data/config.json`, valendo para todas as tomadas.
 
 Por trás:
 
@@ -97,6 +97,9 @@ Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`onl
 | `DELETE` | `/api/atalhos/<id>` | Apaga |
 | `POST` | `/api/atalhos/<id>/executar` | Executa e devolve quantos deram certo e quais falharam |
 | `POST` | `/api/atalhos/previa` | Mostra quais botões uma regra pega, sem salvar |
+| `GET` | `/api/consumo/<id>` | Consumo por dia de uma tomada com medição (`?dias=30`, de 1 a 90), com kWh, custo, média por dia e projeção de 30 dias |
+| `GET` | `/api/config` | Configurações do painel (`tarifa_kwh`) |
+| `PUT` | `/api/config` | Salva a tarifa: `{"tarifa_kwh": 0.95}` (aceita vírgula) |
 | `GET` | `/api/diagnostico` | Quantas vezes cada conexão foi aberta desde que o serviço subiu |
 | `GET` | `/health` | Verificação de saúde |
 
