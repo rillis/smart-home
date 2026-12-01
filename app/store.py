@@ -72,6 +72,20 @@ class Store:
     def salvar_regras(self, regras):
         self._gravar('regras.json', regras)
 
+    # consumo estimado: {id: {dia: wh}}
+    def consumo(self):
+        return self._ler('consumo.json', {})
+
+    def salvar_consumo(self, consumo):
+        self._gravar('consumo.json', consumo)
+
+    # atalhos: [{...}], na ordem em que aparecem no painel
+    def atalhos(self):
+        return self._ler('atalhos.json', [])
+
+    def salvar_atalhos(self, atalhos):
+        self._gravar('atalhos.json', atalhos)
+
     # histórico de quedas: [{dispositivo, inicio, fim, segundos, erro}]
     def historico(self):
         return self._ler('historico.json', [])

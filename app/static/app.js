@@ -146,6 +146,20 @@ function tagStatus(d, est) {
         class="inline-flex items-center whitespace-nowrap text-xs font-semibold px-2 py-0.5 rounded ${COR[nivel]} hover:brightness-125">${texto}${numero}</button>`;
 }
 
+const num = (v, casas) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+
+function linhaMedidas(est) {
+    const m = est.medidas || {};
+    if (!m.potencia) return '';
+    const partes = [`<span class="text-gray-100 font-semibold">${num(m.potencia.valor, 1)} W</span>`];
+    if (m.corrente) partes.push(`${num(m.corrente.valor, 2)} A`);
+    if (m.tensao) partes.push(`${num(m.tensao.valor, 0)} V`);
+    const hoje = est.energia_hoje_kwh != null
+        ? `<span title="Estimado a partir da potência lida desde a meia-noite">hoje ≈ ${num(est.energia_hoje_kwh, 2)} kWh</span>` : '';
+    return `<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 px-3 py-2 rounded-lg bg-gray-900/60 border border-gray-700/60">
+        <span>⚡ ${partes.join(' · ')}</span>${hoje ? `<span class="ml-auto">${hoje}</span>` : ''}</div>`;
+}
+
 function cartao(d) {
     const est = d.estado || { status: 'offline', canais: {}, erro: 'sem leitura' };
     const status = tagStatus(d, est);
@@ -163,6 +177,7 @@ function cartao(d) {
             <button class="btn-mini" data-renomear="${esc(d.id)}" title="Editar nomes e tipos">✎</button>
         </div>
         <div class="flex flex-col gap-2">${canais}</div>
+        ${linhaMedidas(est)}
     </div>`;
 }
 
@@ -200,6 +215,10 @@ $('dispositivos').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button.canal');
     if (!b || b.disabled) return;
     const d = dispositivos.find((x) => x.id === b.dataset.dev);
+    const c = d.canais.find((x) => x.dp === b.dataset.dp);
+    const desligando = b.dataset.ligado === 'true';
+    if (desligando && c && c.tipo === 'tomada'
+        && !confirm(`Desligar a tomada "${d.nome} · ${c.nome}"?\n\nTudo o que estiver ligado nela vai ficar sem energia.`)) return;
     const chave = `${b.dataset.dev}|${b.dataset.dp}`;
     ocupados.add(chave);
     renderDispositivos();
@@ -264,6 +283,8 @@ function abrirRenomear(id) {
         const sel = linha.querySelector('[name=canal-tipo]');
         sel.addEventListener('change', () => { linha.querySelector('[name=canal-nome]').placeholder = infoTipo(sel.value).nome; });
     });
+    f.ip_manual.value = renomeando.ip_manual || '';
+    f.ip_manual.placeholder = renomeando.ip && !renomeando.ip_manual ? `${renomeando.ip} (descoberto)` : 'descoberto automaticamente';
     $('nome-nuvem').textContent = `Nome no app: ${renomeando.nome_nuvem} · ${renomeando.produto || ''}`;
     $('modal-nome').classList.remove('hidden');
     f.nome.focus();
@@ -279,7 +300,7 @@ $('form-nome').addEventListener('submit', async (ev) => {
         };
     });
     try {
-        await api('PATCH', `/api/dispositivos/${renomeando.id}`, { nome: ev.target.nome.value, canais });
+        await api('PATCH', `/api/dispositivos/${renomeando.id}`, { nome: ev.target.nome.value, canais, ip_manual: ev.target.ip_manual.value.trim() });
         $('modal-nome').classList.add('hidden');
         toast('Salvo');
         carregarDispositivos();
@@ -357,6 +378,10 @@ $('rotinas').addEventListener('click', async (ev) => {
             await api('PUT', `/api/regras/${r.id}`, { ativa: !r.ativa });
             toast(r.ativa ? 'Rotina pausada' : 'Rotina ativada');
         } else if (b.dataset.acao === 'executar') {
+            const disp = dispositivos.find((x) => x.id === r.dispositivo);
+            const canal = disp && disp.canais.find((x) => x.dp === r.dp);
+            if (r.acao === 'desligar' && canal && canal.tipo === 'tomada'
+                && !confirm(`Desligar agora a tomada "${disp.nome} · ${canal.nome}"?\n\nTudo o que estiver ligado nela vai ficar sem energia.`)) return;
             b.disabled = true;
             const res = await api('POST', `/api/regras/${r.id}/executar`);
             toast(res.ok ? 'Rotina executada' : `Falhou: ${res.erro}`, res.ok);
@@ -415,6 +440,10 @@ $('form-rotina').addEventListener('submit', async (ev) => {
     const dias = [...$('dias').querySelectorAll('input:checked')].map((i) => Number(i.value));
     if (!dias.length) return toast('Escolha pelo menos um dia', false);
     const corpo = { nome: f.nome.value, dispositivo, dp, acao: f.acao.value, hora: f.hora.value, dias, ativa: f.ativa.checked };
+    const disp = dispositivos.find((x) => x.id === dispositivo);
+    const canal = disp && disp.canais.find((x) => x.dp === dp);
+    if (corpo.acao === 'desligar' && canal && canal.tipo === 'tomada'
+        && !confirm(`Esta rotina vai desligar a tomada "${disp.nome} · ${canal.nome}" sozinha, às ${corpo.hora}. Salvar mesmo assim?`)) return;
     try {
         if (editando) await api('PUT', `/api/regras/${editando.id}`, corpo);
         else await api('POST', '/api/regras', corpo);
@@ -470,8 +499,217 @@ $('btn-sincronizar').addEventListener('click', async (ev) => {
 document.querySelectorAll('.aba').forEach((b) => b.addEventListener('click', () => abrirAba(b.dataset.aba)));
 window.addEventListener('hashchange', () => abrirAba(location.hash.slice(1)));
 
+// ---------- Atalhos ----------
+const ICONES = ['💡', '🌙', '☀️', '✨', '🔌', '🏠', '🛋️', '🛏️', '🍽️', '🎬', '🚪', '⚡'];
+const ACOES_ATALHO = {
+    ligar: { nome: 'Ligar', dica: 'Liga todos os botões do grupo.' },
+    desligar: { nome: 'Desligar', dica: 'Desliga todos os botões do grupo.' },
+    alternar: { nome: 'Alternar', dica: 'Se algum estiver ligado, desliga todos; se estiver tudo desligado, liga todos.' },
+};
+let atalhos = [];
+const executando = new Set();
+
+function nomeBotao(chave) {
+    const [devId, dp] = chave.split('|');
+    return nomeAlvo(devId, dp);
+}
+
+function chipAtalho(a) {
+    const rodando = executando.has(a.id);
+    const cor = a.acao === 'ligar' ? 'hover:border-amber-400 hover:text-amber-200'
+        : a.acao === 'desligar' ? 'hover:border-blue-500 hover:text-blue-300'
+            : 'hover:border-emerald-500 hover:text-emerald-300';
+    const dica = `${ACOES_ATALHO[a.acao].nome} ${a.alvos.length} botão(ões):\n${a.alvos.map(nomeBotao).join('\n')}`;
+    return `<div class="inline-flex items-stretch rounded-xl border border-gray-700 bg-gray-800/80 overflow-hidden ${rodando ? 'pulsar' : ''}">
+        <button data-executar="${esc(a.id)}" ${rodando ? 'disabled' : ''} title="${esc(dica)}"
+            class="flex items-center gap-2 pl-3 pr-2 py-2 text-sm font-semibold text-gray-200 border border-transparent transition ${cor}">
+            <span class="text-base leading-none">${esc(a.icone || '⚡')}</span><span class="whitespace-nowrap">${esc(a.nome)}</span>
+        </button>
+        <button data-editar-atalho="${esc(a.id)}" title="Editar atalho" class="px-2 text-xs text-gray-500 hover:text-blue-400 border-l border-gray-700">✎</button>
+    </div>`;
+}
+
+function renderAtalhos() {
+    $('atalhos').innerHTML = atalhos.map(chipAtalho).join('') +
+        `<button id="btn-novo-atalho" class="text-sm px-3 py-2 rounded-xl border border-dashed border-gray-600 text-gray-400 hover:border-blue-500 hover:text-blue-400 transition whitespace-nowrap">+ Atalho</button>`;
+}
+
+async function carregarAtalhos() {
+    try {
+        atalhos = (await api('GET', '/api/atalhos')).atalhos;
+        renderAtalhos();
+    } catch (e) {
+        aviso(`Não deu para carregar os atalhos: ${e.message}`);
+    }
+}
+
+function tomadasQueDesliga(a) {
+    // nomes das tomadas que o atalho vai desligar (alternar desliga se houver algo ligado no grupo)
+    const ligadoAgora = (k) => {
+        const [devId, dp] = k.split('|');
+        const d = dispositivos.find((x) => x.id === devId);
+        return !!(d && d.estado && d.estado.canais && d.estado.canais[dp] === true);
+    };
+    const vaiDesligar = a.acao === 'desligar' || (a.acao === 'alternar' && a.alvos.some(ligadoAgora));
+    if (!vaiDesligar) return [];
+    return a.alvos.filter((k) => {
+        const [devId, dp] = k.split('|');
+        const d = dispositivos.find((x) => x.id === devId);
+        const c = d && d.canais.find((x) => x.dp === dp);
+        return c && c.tipo === 'tomada';
+    }).map(nomeBotao);
+}
+
+async function executarAtalho(id) {
+    const a = atalhos.find((x) => x.id === id);
+    if (!a) return;
+    const tomadas = tomadasQueDesliga(a);
+    if (tomadas.length && !confirm(`"${a.nome}" vai desligar ${tomadas.length === 1 ? 'esta tomada' : 'estas tomadas'}:\n\n• ${tomadas.join('\n• ')}\n\nTudo o que estiver ligado nelas vai ficar sem energia. Continuar?`)) return;
+    executando.add(id);
+    renderAtalhos();
+    try {
+        const r = await api('POST', `/api/atalhos/${id}/executar`);
+        const verbo = r.acao === 'ligar' ? 'ligado' : 'desligado';
+        if (!r.falhas.length) {
+            toast(`${a.nome}: ${r.ok} ${verbo}${r.ok === 1 ? '' : 's'}`);
+        } else {
+            const fora = [...new Set(r.falhas.map((f) => nomeBotao(f.botao).split(' · ')[0]))].join(', ');
+            toast(`${a.nome}: ${r.ok} de ${r.alvos}. Fora do ar: ${fora}`, false);
+        }
+    } catch (e) {
+        toast(`${a.nome}: ${e.message}`, false);
+    }
+    executando.delete(id);
+    renderAtalhos();
+    carregarDispositivos();
+}
+
+$('atalhos').addEventListener('click', (ev) => {
+    const ex = ev.target.closest('[data-executar]');
+    if (ex) return executarAtalho(ex.dataset.executar);
+    const ed = ev.target.closest('[data-editar-atalho]');
+    if (ed) return abrirAtalho(atalhos.find((x) => x.id === ed.dataset.editarAtalho));
+    if (ev.target.closest('#btn-novo-atalho')) abrirAtalho(null);
+});
+
+// editor
+let editandoAtalho = null;
+let rascunho = null;
+
+const chipToggle = (ativo, attrs, conteudo) =>
+    `<button type="button" ${attrs} class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition ${ativo
+        ? 'border-blue-500 bg-blue-600/30 text-blue-200' : 'border-gray-700 bg-gray-900 text-gray-400 hover:border-gray-500'}">${conteudo}</button>`;
+
+function candidatos() {
+    // botões que a regra pega antes do "exceto"
+    const tiposSel = new Set(rascunho.tipos);
+    const devsSel = new Set(rascunho.dispositivos);
+    return dispositivos.flatMap((d) => d.canais
+        .filter((c) => (!tiposSel.size || tiposSel.has(c.tipo)) && (!devsSel.size || devsSel.has(d.id)))
+        .map((c) => `${d.id}|${c.dp}`));
+}
+
+function renderEditorAtalho() {
+    const r = rascunho;
+    $('atalho-icones').innerHTML = ICONES.map((i) =>
+        `<button type="button" data-icone="${i}" class="w-8 h-8 rounded-lg border text-base ${r.icone === i
+            ? 'border-blue-500 bg-blue-600/30' : 'border-gray-700 bg-gray-900 hover:border-gray-500'}">${i}</button>`).join('');
+    $('atalho-acoes').innerHTML = Object.entries(ACOES_ATALHO).map(([k, v]) => chipToggle(r.acao === k, `data-acao-atalho="${k}"`, v.nome)).join('');
+    $('atalho-acao-dica').textContent = ACOES_ATALHO[r.acao].dica;
+    $('atalho-modos').innerHTML = chipToggle(r.modo === 'regra', 'data-modo="regra"', '⚙ Por regra') +
+        chipToggle(r.modo === 'selecao', 'data-modo="selecao"', '☑ Escolher um por um');
+    $('atalho-filtros').classList.toggle('hidden', r.modo !== 'regra');
+    $('atalho-tipos').innerHTML = tipos.map((t) =>
+        chipToggle(r.tipos.includes(t), `data-tipo="${esc(t)}"`, `${infoTipo(t).icone} ${esc(infoTipo(t).nome)}`)).join('');
+    $('atalho-comodos').innerHTML = dispositivos.map((d) =>
+        chipToggle(r.dispositivos.includes(d.id), `data-comodo="${esc(d.id)}"`, esc(d.nome))).join('');
+
+    // lista de botões: na regra, os candidatos (desmarcar = "exceto"); na seleção, todos
+    const lista = r.modo === 'regra' ? candidatos() : dispositivos.flatMap((d) => d.canais.map((c) => `${d.id}|${c.dp}`));
+    const marcado = (k) => (r.modo === 'regra' ? !r.exceto.includes(k) : r.botoes.includes(k));
+    const nMarcados = lista.filter(marcado).length;
+    $('atalho-lista-titulo').textContent = r.modo === 'regra' ? 'Botões que a regra pega (desmarque para deixar de fora)' : 'Escolha os botões';
+    $('atalho-contagem').textContent = `${nMarcados} de ${lista.length}`;
+    $('atalho-botoes').innerHTML = lista.length ? lista.map((k) => {
+        const [devId, dp] = k.split('|');
+        const d = dispositivos.find((x) => x.id === devId);
+        const c = d && d.canais.find((x) => x.dp === dp);
+        return `<label class="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-gray-800">
+            <input type="checkbox" data-botao="${esc(k)}" ${marcado(k) ? 'checked' : ''} class="accent-blue-500">
+            <span class="w-5 text-center">${c ? infoTipo(c.tipo).icone : ''}</span>
+            <span class="flex-1 truncate">${esc(nomeBotao(k))}</span>
+        </label>`;
+    }).join('') : '<p class="px-3 py-3 text-sm text-gray-500">Nenhum botão com esses filtros.</p>';
+}
+
+function abrirAtalho(a) {
+    if (!dispositivos.length) return toast('Nenhum dispositivo ainda. Sincronize a nuvem primeiro.', false);
+    editandoAtalho = a;
+    rascunho = a
+        ? { icone: a.icone || '⚡', acao: a.acao, modo: a.modo, tipos: [...a.tipos], dispositivos: [...a.dispositivos], exceto: [...a.exceto], botoes: [...a.botoes] }
+        : { icone: '💡', acao: 'ligar', modo: 'regra', tipos: [], dispositivos: [], exceto: [], botoes: [] };
+    const f = $('form-atalho');
+    f.nome.value = a ? a.nome : '';
+    $('atalho-titulo').textContent = a ? 'Editar atalho' : 'Novo atalho';
+    $('atalho-apagar').classList.toggle('hidden', !a);
+    renderEditorAtalho();
+    $('modal-atalho').classList.remove('hidden');
+    f.nome.focus();
+}
+
+const alternarItem = (lista, item) => (lista.includes(item) ? lista.filter((x) => x !== item) : [...lista, item]);
+
+$('form-atalho').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[type=button]');
+    if (!b) return;
+    if (b.dataset.icone) rascunho.icone = b.dataset.icone;
+    else if (b.dataset.acaoAtalho) rascunho.acao = b.dataset.acaoAtalho;
+    else if (b.dataset.modo) rascunho.modo = b.dataset.modo;
+    else if (b.dataset.tipo) rascunho.tipos = alternarItem(rascunho.tipos, b.dataset.tipo);
+    else if (b.dataset.comodo) rascunho.dispositivos = alternarItem(rascunho.dispositivos, b.dataset.comodo);
+    else return;
+    renderEditorAtalho();
+});
+
+$('atalho-botoes').addEventListener('change', (ev) => {
+    const k = ev.target.dataset.botao;
+    if (!k) return;
+    if (rascunho.modo === 'regra') rascunho.exceto = ev.target.checked ? rascunho.exceto.filter((x) => x !== k) : [...rascunho.exceto, k];
+    else rascunho.botoes = ev.target.checked ? [...rascunho.botoes, k] : rascunho.botoes.filter((x) => x !== k);
+    renderEditorAtalho();
+});
+
+$('form-atalho').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const corpo = { ...rascunho, nome: ev.target.nome.value };
+    try {
+        if (editandoAtalho) await api('PUT', `/api/atalhos/${editandoAtalho.id}`, corpo);
+        else await api('POST', '/api/atalhos', corpo);
+        $('modal-atalho').classList.add('hidden');
+        toast(editandoAtalho ? 'Atalho salvo' : 'Atalho criado');
+        carregarAtalhos();
+    } catch (e) {
+        toast(e.message, false);
+    }
+});
+
+$('atalho-cancelar').addEventListener('click', () => $('modal-atalho').classList.add('hidden'));
+$('atalho-apagar').addEventListener('click', async () => {
+    if (!editandoAtalho || !confirm(`Apagar o atalho "${editandoAtalho.nome}"?`)) return;
+    try {
+        await api('DELETE', `/api/atalhos/${editandoAtalho.id}`);
+        $('modal-atalho').classList.add('hidden');
+        toast('Atalho apagado');
+        carregarAtalhos();
+    } catch (e) {
+        toast(e.message, false);
+    }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal-atalho').classList.add('hidden'); });
+$('modal-atalho').addEventListener('click', (e) => { if (e.target.id === 'modal-atalho') $('modal-atalho').classList.add('hidden'); });
+
 abrirAba(location.hash.slice(1));
 relogio();
 setInterval(relogio, 1000);
-carregarDispositivos().then(carregarRotinas);
+carregarDispositivos().then(() => { carregarRotinas(); carregarAtalhos(); });
 setInterval(() => { if (!document.hidden && !ocupados.size) carregarDispositivos(); }, 10000);

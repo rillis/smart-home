@@ -17,6 +17,22 @@ TIPOS = tuple(NOMES_TIPO)
 TIPO_POR_CATEGORIA = {'cz': 'tomada', 'pc': 'tomada'}
 
 
+# medições de tomadas com leitura de consumo: código da Tuya -> nome usado no painel
+MEDIDAS = {'cur_power': 'potencia', 'cur_current': 'corrente', 'cur_voltage': 'tensao'}
+
+
+def _medidas(mapa):
+    """{'potencia': {'dp': '19', 'escala': 1, 'unidade': 'W'}, ...} para os DPs de medição que o aparelho tem."""
+    saida = {}
+    for dp, info in mapa.items():
+        nome = MEDIDAS.get(info.get('code'))
+        if not nome:
+            continue
+        valores = info.get('values') if isinstance(info.get('values'), dict) else {}
+        saida[nome] = {'dp': str(dp), 'escala': int(valores.get('scale') or 0), 'unidade': valores.get('unit') or ''}
+    return saida
+
+
 class ErroNuvem(Exception):
     pass
 
@@ -84,9 +100,11 @@ def sincronizar(store, config, nuvem=None):
             'produto': d.get('product_name', ''),
             'mac': d.get('mac', ''),
             'ip': anterior.get('ip', ''),
+            'ip_manual': anterior.get('ip_manual', ''),
             'versao': anterior.get('versao', ''),
             'visto_em': anterior.get('visto_em'),
             'canais': _canais(mapa, anterior.get('canais'), d.get('category', '')),
+            'medidas': _medidas(mapa),
         }
         novos[dev_id] = dev
         (resumo['atualizados'] if anterior else resumo['novos']).append(dev['nome'])

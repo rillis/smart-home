@@ -11,12 +11,24 @@ O painel tem duas abas:
 - **Dispositivos**: um cartão por dispositivo, com um botão de liga e desliga para cada canal (por exemplo, os dois botões de um interruptor duplo) e o estado atual, que se atualiza sozinho. O lápis renomeia o dispositivo e os botões e define o **tipo** de cada botão (luz, LED, tomada, ventilador ou outro), só no painel, sem mexer no app. O nome do botão é opcional: sem ele, o botão aparece com o nome do tipo.
 - **Rotinas**: rotinas por horário, criadas e editadas num modal. Cada uma pode ser pausada ou executada na hora, e mostra o resultado da última execução.
 
+No topo da aba Dispositivos ficam os **atalhos**: botões que ligam, desligam ou alternam um grupo de botões de uma vez. O grupo pode ser:
+
+- **Por regra**: todos os botões, filtrados por tipo (ex.: só as luzes) e/ou por cômodo, menos os que você desmarcar ("tudo exceto"). A regra é aplicada na hora de executar, então dispositivos novos entram sozinhos.
+- **Um por um**: só os botões escolhidos.
+
+**Alternar** desliga todos se algum estiver ligado; se estiver tudo desligado, liga todos.
+
+Desligar um botão do tipo **tomada** sempre pede confirmação: na chave do cartão, num atalho que vai desligá-la, ao salvar uma rotina que a desliga e ao testar essa rotina.
+
+Tomadas com leitura de consumo mostram no cartão a potência, a corrente e a tensão, e uma estimativa do consumo do dia em kWh, calculada a partir da potência lida.
+
 Por trás:
 
 - **Sincronizar nuvem**: busca na plataforma de desenvolvedor da Tuya os dispositivos da conta Smart Life ligada ao projeto, a chave local de cada um e quais funções são botões (`switch_1`, `switch_2`, `switch_led`...). Guarda tudo em `data/dispositivos.json`.
-- **Descoberta**: os dispositivos Tuya mandam broadcasts UDP na rede local a cada poucos segundos. O serviço escuta esses broadcasts para descobrir o IP e a versão do protocolo de cada um, sem precisar configurar nada.
-- **Leitura central**: a cada 20 segundos o serviço lê todos os dispositivos e guarda o último estado. O painel e a API mostram esse resultado, então o número de conexões com os dispositivos não depende de quantas abas estão abertas. O botão **↻ Atualizar** lê todos na hora.
-- **Status**: `online`; `instavel` quando o dispositivo deixou de responder há pouco (até 3 leituras seguidas), mostrando o último estado conhecido; e `offline` depois disso.
+- **Descoberta**: os dispositivos Tuya mandam broadcasts UDP na rede local a cada poucos segundos. O serviço escuta esses broadcasts para descobrir o IP e a versão do protocolo de cada um, sem precisar configurar nada. Alguns aparelhos não mandam broadcast: para esses, defina o **IP fixo** no lápis do dispositivo. Se a versão do protocolo não for conhecida, o serviço descobre testando as versões 3.5, 3.4 e 3.3 só com leitura de estado.
+- **Medições**: na sincronização, o serviço guarda quais DPs de cada aparelho são de potência, corrente e tensão (`cur_power`, `cur_current`, `cur_voltage`). O consumo estimado de cada dia fica em `data/consumo.json` (últimos 90 dias).
+- **Conexão persistente**: o serviço mantém uma conexão aberta com cada dispositivo, com heartbeat a cada 15 s e uma consulta de estado por minuto. As mudanças feitas no botão da parede chegam na hora. Abrir uma conexão nova a cada leitura obriga o dispositivo a negociar uma chave de sessão toda vez, e os mais simples chegam a cair do Wi-Fi com isso. Se a conexão cai, a reconexão espera 5, 10, 20, 40 e depois 60 s entre as tentativas. O painel e a API leem o estado guardado, sem abrir conexão; o botão **↻ Atualizar** pede o estado de todos na hora.
+- **Status**: `online`; `instavel` quando o dispositivo deixou de responder há menos de 1 minuto, mostrando o último estado conhecido; e `offline` depois disso.
 - **Quedas**: cada vez que um dispositivo online para de responder, o serviço registra a hora em que caiu e quanto tempo levou para voltar, em `data/historico.json`. A tag de status do cartão (online, instável ou offline) mostra quantas vezes ele caiu no dia, e um clique nela abre o histórico num modal. O botão **🗑 Zerar quedas**, no topo, apaga o histórico de todos. Isso ajuda a ver se o problema é de Wi-Fi num cômodo ou num horário.
 - **Controle**: liga e desliga cada botão pela rede local.
 - **Rotinas**: regras do tipo "ligar o botão X às 18:30, de segunda a sexta", guardadas em `data/regras.json`. Cada regra roda uma vez no minuto marcado.
@@ -62,7 +74,7 @@ PORTA=8000 .venv/bin/gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 
 ## API
 
-Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`online`, `instavel` ou `offline`), `canais` (`{dp: true/false}`, o último conhecido quando fora do ar), `lido_em`, `ultimo_ok_em` e `fora_desde`. Cada botão (`canais`) vem com `dp`, `tipo`, `nome_proprio` (o nome definido, vazio se nenhum) e `nome` (o próprio ou, sem ele, o nome do tipo). O tipo padrão é `tomada` para tomadas e `luz` para o resto, e a lista de tipos aceitos vem em `tipos`, no `GET /api/dispositivos`.
+Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`online`, `instavel` ou `offline`), `canais` (`{dp: true/false}`, o último conhecido quando fora do ar), `medidas` (`potencia`, `corrente`, `tensao`, cada uma com `valor` e `unidade`, nos aparelhos que medem consumo), `energia_hoje_kwh`, `lido_em`, `ultimo_ok_em` e `fora_desde`. Cada botão (`canais`) vem com `dp`, `tipo`, `nome_proprio` (o nome definido, vazio se nenhum) e `nome` (o próprio ou, sem ele, o nome do tipo). O tipo padrão é `tomada` para tomadas e `luz` para o resto, e a lista de tipos aceitos vem em `tipos`, no `GET /api/dispositivos`.
 
 | Método | Caminho | O que faz |
 |---|---|---|
@@ -71,7 +83,7 @@ Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`onl
 | `GET` | `/api/dispositivos/<id>` | Um dispositivo com o estado (`?ao_vivo=1` lê na hora) |
 | `GET` | `/api/historico` | Quedas registradas, da mais recente para a mais antiga (`?dispositivo=<id>`, `?limite=50`) |
 | `DELETE` | `/api/historico` | Apaga o histórico de quedas de todos os dispositivos |
-| `PATCH` | `/api/dispositivos/<id>` | Renomeia e define o tipo de cada botão (`"nome": ""` apaga o nome do botão): `{"nome": "Sala", "canais": {"1": {"nome": "Luz", "tipo": "luz"}, "2": {"nome": "LED", "tipo": "led"}}}` |
+| `PATCH` | `/api/dispositivos/<id>` | Renomeia, define o tipo de cada botão (`"nome": ""` apaga o nome do botão) e o IP fixo (`"ip_manual": ""` volta a descobrir sozinho): `{"nome": "Sala", "canais": {"1": {"nome": "Luz", "tipo": "luz"}, "2": {"nome": "LED", "tipo": "led"}}, "ip_manual": "0.0.0.0"}` |
 | `POST` | `/api/dispositivos/<id>/canais/<dp>` | `{"acao": "ligar" \| "desligar" \| "alternar"}` ou `{"ligado": true}` |
 | `POST` | `/api/sincronizar` | Busca dispositivos e chaves na nuvem |
 | `GET` | `/api/regras` | Lista as regras, com o resultado da última execução |
@@ -79,7 +91,16 @@ Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`onl
 | `PUT` | `/api/regras/<id>` | Altera campos (ex.: `{"ativa": false}`) |
 | `DELETE` | `/api/regras/<id>` | Apaga |
 | `POST` | `/api/regras/<id>/executar` | Executa a regra agora |
+| `GET` | `/api/atalhos` | Lista os atalhos, cada um com os botões que pega agora (`alvos`) |
+| `POST` | `/api/atalhos` | Cria: `{"nome": "Luzes", "icone": "💡", "acao": "alternar", "modo": "regra", "tipos": ["luz"], "dispositivos": [], "exceto": []}` ou, um por um, `{"modo": "selecao", "botoes": ["<id>|1", "<id>|2"]}` |
+| `PUT` | `/api/atalhos/<id>` | Altera campos |
+| `DELETE` | `/api/atalhos/<id>` | Apaga |
+| `POST` | `/api/atalhos/<id>/executar` | Executa e devolve quantos deram certo e quais falharam |
+| `POST` | `/api/atalhos/previa` | Mostra quais botões uma regra pega, sem salvar |
+| `GET` | `/api/diagnostico` | Quantas vezes cada conexão foi aberta desde que o serviço subiu |
 | `GET` | `/health` | Verificação de saúde |
+
+`acao` do atalho: `ligar`, `desligar` ou `alternar`. Botões são identificados como `<id do dispositivo>|<dp>`.
 
 `dias`: 0 = segunda ... 6 = domingo. Os horários seguem o fuso do container (`TZ` no `Dockerfile`).
 

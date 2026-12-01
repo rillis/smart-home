@@ -1,11 +1,13 @@
+import ipaddress
 import logging
 
 from flask import Flask, jsonify, render_template, request
 
+from . import atalhos
 from .automacao import Automacao, RegraInvalida, validar
 from .config import Config
 from .descoberta import Descoberta
-from .local import CanalInexistente, Controle, ErroDispositivo
+from .local import CanalInexistente, Controle, ErroDispositivo, ip_efetivo
 from .monitor import Monitor
 from .nuvem import NOMES_TIPO, TIPOS, ErroNuvem, sincronizar, tipo_padrao
 from .store import Store
@@ -21,8 +23,10 @@ def _publico(dev):
         'nome_nuvem': dev.get('nome'),
         'produto': dev.get('produto'),
         'categoria': dev.get('categoria'),
-        'ip': dev.get('ip'),
+        'ip': ip_efetivo(dev),
+        'ip_manual': dev.get('ip_manual') or '',
         'versao': dev.get('versao'),
+        'tem_medicao': bool(dev.get('medidas')),
         'visto_em': dev.get('visto_em'),
         'canais': [_canal_publico(dev, c) for c in dev.get('canais', [])],
     }
@@ -57,6 +61,7 @@ def create_app(config=None, controle=None, iniciar_threads=True):
 
     if iniciar_threads:
         Descoberta(store).start()
+        controle.iniciar()
         monitor.start()
         automacao.start()
 
@@ -117,6 +122,12 @@ def create_app(config=None, controle=None, iniciar_threads=True):
             limite = 50
         return jsonify({'eventos': list(reversed(eventos))[:limite]})
 
+    @app.get('/api/diagnostico')
+    def diagnostico():
+        # quantas vezes cada conexão foi aberta desde o início do serviço
+        nomes = {i: (d.get('apelido') or d.get('nome')) for i, d in store.dispositivos().items()}
+        return jsonify({nomes.get(i, i): v for i, v in controle.diagnostico().items()})
+
     @app.delete('/api/historico')
     def zerar_historico():
         apagados = len(store.historico())
@@ -133,8 +144,18 @@ def create_app(config=None, controle=None, iniciar_threads=True):
             if m.get('tipo') is not None and m['tipo'] not in TIPOS:
                 return erro(f'tipo inválido: use {", ".join(TIPOS)}', 400)
             mudancas[str(dp)] = m
+        if 'ip_manual' in dados:
+            ip = str(dados['ip_manual'] or '').strip()
+            if ip:
+                try:
+                    if ipaddress.ip_address(ip).version != 4:
+                        raise ValueError
+                except ValueError:
+                    return erro('IP inválido: use o formato 0.0.0.0', 400)
 
         def aplicar(dev):
+            if 'ip_manual' in dados:
+                dev['ip_manual'] = str(dados['ip_manual'] or '').strip()
             if 'nome' in dados:
                 dev['apelido'] = str(dados['nome'] or '').strip()[:60]
             for c in dev.get('canais', []):
@@ -231,5 +252,64 @@ def create_app(config=None, controle=None, iniciar_threads=True):
         if regra is None:
             return erro('regra não encontrada', 404)
         return jsonify(automacao.executar(regra))
+
+    # atalhos
+
+    def _atalho_publico(a):
+        return dict(a, alvos=atalhos.resolver(a, store))
+
+    @app.get('/api/atalhos')
+    def listar_atalhos():
+        return jsonify({'atalhos': [_atalho_publico(a) for a in store.atalhos()]})
+
+    @app.post('/api/atalhos/previa')
+    def previa_atalho():
+        # quais botões a regra pega, sem salvar (para o modal mostrar enquanto edita)
+        try:
+            regra = atalhos.normalizar_regra(request.get_json(silent=True) or {})
+        except atalhos.AtalhoInvalido as e:
+            return erro(str(e), 400)
+        return jsonify({'alvos': atalhos.resolver(regra, store)})
+
+    @app.post('/api/atalhos')
+    def criar_atalho():
+        dados = dict(request.get_json(silent=True) or {})
+        dados.pop('id', None)
+        try:
+            a = atalhos.validar(dados, store)
+        except atalhos.AtalhoInvalido as e:
+            return erro(str(e), 400)
+        store.salvar_atalhos(store.atalhos() + [a])
+        return jsonify(_atalho_publico(a)), 201
+
+    @app.put('/api/atalhos/<atalho_id>')
+    def editar_atalho(atalho_id):
+        lista = store.atalhos()
+        atual = next((a for a in lista if a['id'] == atalho_id), None)
+        if atual is None:
+            return erro('atalho não encontrado', 404)
+        dados = dict(atual, **(request.get_json(silent=True) or {}), id=atalho_id)
+        try:
+            a = atalhos.validar(dados, store)
+        except atalhos.AtalhoInvalido as e:
+            return erro(str(e), 400)
+        store.salvar_atalhos([a if x['id'] == atalho_id else x for x in lista])
+        return jsonify(_atalho_publico(a))
+
+    @app.delete('/api/atalhos/<atalho_id>')
+    def apagar_atalho(atalho_id):
+        lista = store.atalhos()
+        resto = [a for a in lista if a['id'] != atalho_id]
+        if len(resto) == len(lista):
+            return erro('atalho não encontrado', 404)
+        store.salvar_atalhos(resto)
+        return '', 204
+
+    @app.post('/api/atalhos/<atalho_id>/executar')
+    def executar_atalho(atalho_id):
+        a = next((x for x in store.atalhos() if x['id'] == atalho_id), None)
+        if a is None:
+            return erro('atalho não encontrado', 404)
+        return jsonify(atalhos.executar(a, store, controle, monitor))
 
     return app

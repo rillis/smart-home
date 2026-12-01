@@ -1,11 +1,11 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 from app.automacao import Automacao, regras_do_minuto
 from app.config import Config
-from app.local import Controle
-from app.monitor import FALHAS_OFFLINE, Monitor
+from app.local import Conexao, Controle
+from app.monitor import LIMITE_INSTAVEL, Monitor
 from app.nuvem import sincronizar
 from app.store import Store
 from app.web import create_app
@@ -17,6 +17,20 @@ class DispositivoFalso:
     def __init__(self, estados, online=True):
         self.estados = estados
         self.online = online
+        self.mensagens = []   # o que o dispositivo "envia" sozinho (ex.: botão da parede)
+        self.heartbeats = 0
+        self.fechado = False
+
+    def receive(self):
+        if not self.online:
+            return {'Error': 'Network Error: Device Unreachable', 'Err': '905'}
+        return self.mensagens.pop(0) if self.mensagens else None
+
+    def heartbeat(self, nowait=True):
+        self.heartbeats += 1
+
+    def close(self):
+        self.fechado = True
 
     def status(self):
         if not self.online:
@@ -237,22 +251,27 @@ def test_instavel_offline_e_historico(tmp_path):
     store = Store(tmp_path)
     store.salvar_dispositivos({DEV_ID: dispositivo_base()})
     falso = DispositivoFalso({'1': True, '2': False})
-    mon = Monitor(store, Controle(store, fabrica=lambda dev: falso))
+    t = [datetime(2026, 11, 30, 21, 0, 0)]
+    mon = Monitor(store, Controle(store, fabrica=lambda dev: falso), relogio=lambda: t[0])
     assert mon.ler()[DEV_ID]['status'] == 'online'
 
     falso.online = False
+    t[0] += timedelta(seconds=5)
     e = mon.ler()[DEV_ID]
     assert e['status'] == 'instavel' and e['canais'] == {'1': True, '2': False}  # mantém o último estado
-    for _ in range(FALHAS_OFFLINE - 1):
-        e = mon.ler()[DEV_ID]
-    assert e['status'] == 'offline' and e['fora_desde']
+    t[0] += timedelta(seconds=LIMITE_INSTAVEL - 10)
+    assert mon.ler()[DEV_ID]['status'] == 'instavel'
+    t[0] += timedelta(seconds=15)
+    e = mon.ler()[DEV_ID]
+    assert e['status'] == 'offline' and e['fora_desde'] == '2026-11-30T21:00:05'
     ev = store.historico()
     assert len(ev) == 1 and ev[0]['fim'] is None and 'Unreachable' in ev[0]['erro']
 
     falso.online = True
+    t[0] += timedelta(seconds=10)
     assert mon.ler()[DEV_ID]['status'] == 'online'
     ev = store.historico()
-    assert ev[0]['fim'] and ev[0]['segundos'] >= 0
+    assert ev[0]['fim'] and ev[0]['segundos'] == 75
     assert mon.resumo_quedas(DEV_ID)['hoje'] == 1
 
 
@@ -288,3 +307,243 @@ def test_zerar_historico(ambiente):
     assert store.historico() == []
     assert cliente.get('/api/historico').get_json()['eventos'] == []
     assert cliente.delete('/api/historico').get_json() == {'apagados': 0}
+
+
+def _conexao(falso, **dev):
+    abertas = []
+
+    def fabrica(d):
+        abertas.append(d['id'])
+        return falso
+    return Conexao(dispositivo_base(**dev), fabrica), abertas
+
+
+def test_conexao_persistente_abre_uma_vez(monkeypatch):
+    falso = DispositivoFalso({'1': False, '2': False})
+    c, abertas = _conexao(falso)
+    relogio = [1000.0]
+    monkeypatch.setattr('app.local.time.monotonic', lambda: relogio[0])
+    assert c.ciclo() == 'conectou' and c.online
+    for _ in range(10):
+        relogio[0] += 5
+        assert c.ciclo() == 'ok'
+    assert abertas == [DEV_ID]          # uma conexão só, reaproveitada em todas as voltas
+    assert falso.heartbeats >= 2        # e mantida viva por heartbeat
+
+
+def test_conexao_recebe_mudanca_da_parede():
+    falso = DispositivoFalso({'1': False, '2': False})
+    c, _ = _conexao(falso)
+    c.ciclo()
+    falso.mensagens.append({'dps': {'1': True}})   # alguém apertou o botão na parede
+    c.ciclo()
+    assert c.snapshot()['canais'] == {'1': True, '2': False}
+
+
+def test_conexao_espera_antes_de_reconectar(monkeypatch):
+    falso = DispositivoFalso({'1': False})
+    c, abertas = _conexao(falso)
+    relogio = [1000.0]
+    monkeypatch.setattr('app.local.time.monotonic', lambda: relogio[0])
+    c.ciclo()
+    falso.online = False
+    assert c.ciclo() == 'caiu' and not c.online and falso.fechado
+    falso.online = True
+    for _ in range(3):                 # dentro da espera: não reconecta
+        relogio[0] += 1
+        assert c.ciclo() == 'esperando'
+    relogio[0] += Conexao.ESPERAS[0]
+    assert c.ciclo() == 'conectou' and c.online
+    assert len(abertas) == 2
+
+
+def test_comando_pela_conexao_aberta():
+    falso = DispositivoFalso({'1': False, '2': False})
+    c, abertas = _conexao(falso)
+    c.ciclo()
+    assert c.comando('2', True)['canais'] == {'1': False, '2': True}
+    assert abertas == [DEV_ID]
+
+
+# ---------- atalhos ----------
+
+SALA, QUARTO = 'eb00000000000000sala01', 'eb0000000000000quarto1'
+
+
+@pytest.fixture
+def casa(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({
+        SALA: dispositivo_base(id=SALA, nome='Sala', canais=[
+            {'dp': '1', 'codigo': 'switch_1', 'nome': '', 'tipo': 'luz'},
+            {'dp': '2', 'codigo': 'switch_2', 'nome': '', 'tipo': 'tomada'}]),
+        QUARTO: dispositivo_base(id=QUARTO, nome='Quarto', ip='10.0.0.51', canais=[
+            {'dp': '1', 'codigo': 'switch_1', 'nome': '', 'tipo': 'luz'},
+            {'dp': '2', 'codigo': 'switch_2', 'nome': '', 'tipo': 'led'}]),
+    })
+    falsos = {SALA: DispositivoFalso({'1': False, '2': False}), QUARTO: DispositivoFalso({'1': False, '2': False})}
+    controle = Controle(store, fabrica=lambda dev: falsos[dev['id']])
+    app = create_app(config=Config(pasta_dados=str(tmp_path)), controle=controle, iniciar_threads=False)
+    return app.test_client(), store, falsos
+
+
+def test_atalho_regras_resolvem_os_botoes(casa):
+    cliente, _, _ = casa
+
+    def previa(**regra):
+        return cliente.post('/api/atalhos/previa', json=regra).get_json()['alvos']
+
+    assert previa(modo='regra') == [f'{SALA}|1', f'{SALA}|2', f'{QUARTO}|1', f'{QUARTO}|2']  # tudo
+    assert previa(modo='regra', tipos=['luz']) == [f'{SALA}|1', f'{QUARTO}|1']               # todas as luzes
+    assert previa(modo='regra', exceto=[f'{SALA}|2']) == [f'{SALA}|1', f'{QUARTO}|1', f'{QUARTO}|2']  # tudo exceto
+    assert previa(modo='regra', dispositivos=[QUARTO]) == [f'{QUARTO}|1', f'{QUARTO}|2']    # um cômodo
+    assert previa(modo='regra', tipos=['luz', 'led'], dispositivos=[QUARTO]) == [f'{QUARTO}|1', f'{QUARTO}|2']
+    assert previa(modo='selecao', botoes=[f'{QUARTO}|2', f'{SALA}|1']) == [f'{SALA}|1', f'{QUARTO}|2']
+    assert previa(modo='regra', tipos=['ventilador']) == []
+
+
+def test_atalho_crud_e_validacao(casa):
+    cliente, store, _ = casa
+    assert cliente.post('/api/atalhos', json={'nome': '', 'acao': 'ligar'}).status_code == 400
+    assert cliente.post('/api/atalhos', json={'nome': 'X', 'acao': 'explodir'}).status_code == 400
+    assert cliente.post('/api/atalhos', json={'nome': 'X', 'acao': 'ligar', 'tipos': ['foguete']}).status_code == 400
+    assert cliente.post('/api/atalhos', json={'nome': 'X', 'acao': 'ligar', 'tipos': ['ventilador']}).status_code == 400
+    assert cliente.post('/api/atalhos', json={'nome': 'X', 'acao': 'ligar', 'modo': 'selecao'}).status_code == 400
+    r = cliente.post('/api/atalhos', json={'nome': 'Luzes', 'icone': '💡', 'acao': 'alternar', 'tipos': ['luz']})
+    assert r.status_code == 201
+    a = r.get_json()
+    assert a['alvos'] == [f'{SALA}|1', f'{QUARTO}|1']
+    assert cliente.put(f"/api/atalhos/{a['id']}", json={'acao': 'desligar'}).get_json()['acao'] == 'desligar'
+    assert [x['nome'] for x in cliente.get('/api/atalhos').get_json()['atalhos']] == ['Luzes']
+    assert cliente.delete(f"/api/atalhos/{a['id']}").status_code == 204
+    assert store.atalhos() == []
+
+
+def test_atalho_executa_ligar_e_desligar(casa):
+    cliente, _, falsos = casa
+    a = cliente.post('/api/atalhos', json={'nome': 'Tudo menos a tomada', 'acao': 'ligar',
+                                           'exceto': [f'{SALA}|2']}).get_json()
+    r = cliente.post(f"/api/atalhos/{a['id']}/executar").get_json()
+    assert r == {'acao': 'ligar', 'alvos': 3, 'ok': 3, 'falhas': []}
+    assert falsos[SALA].estados == {'1': True, '2': False}
+    assert falsos[QUARTO].estados == {'1': True, '2': True}
+    # o painel já mostra o estado novo, sem esperar a próxima leitura
+    estados = {d['id']: d['estado']['canais'] for d in cliente.get('/api/dispositivos').get_json()['dispositivos']}
+    assert estados[QUARTO] == {'1': True, '2': True}
+
+
+def test_atalho_alternar_desliga_se_algum_ligado(casa):
+    cliente, _, falsos = casa
+    a = cliente.post('/api/atalhos', json={'nome': 'Luzes', 'acao': 'alternar', 'tipos': ['luz']}).get_json()
+    assert cliente.post(f"/api/atalhos/{a['id']}/executar").get_json()['acao'] == 'ligar'   # tudo apagado: liga
+    assert falsos[SALA].estados['1'] is True and falsos[QUARTO].estados['1'] is True
+    falsos[SALA].estados['1'] = False
+    cliente.post('/api/atualizar')  # uma luz apagou na parede; a outra segue acesa
+    assert cliente.post(f"/api/atalhos/{a['id']}/executar").get_json()['acao'] == 'desligar'
+    assert falsos[QUARTO].estados['1'] is False
+
+
+def test_atalho_com_dispositivo_fora_do_ar(casa):
+    cliente, _, falsos = casa
+    falsos[QUARTO].online = False
+    a = cliente.post('/api/atalhos', json={'nome': 'Tudo', 'acao': 'ligar'}).get_json()
+    r = cliente.post(f"/api/atalhos/{a['id']}/executar").get_json()
+    assert r['ok'] == 2 and len(r['falhas']) == 2   # os 2 da sala foram; os 2 do quarto falharam
+    assert {f['botao'] for f in r['falhas']} == {f'{QUARTO}|1', f'{QUARTO}|2'}
+    assert falsos[SALA].estados == {'1': True, '2': True}
+
+
+def test_atalho_pega_dispositivo_novo(casa):
+    cliente, store, _ = casa
+    a = cliente.post('/api/atalhos', json={'nome': 'Luzes', 'acao': 'ligar', 'tipos': ['luz']}).get_json()
+    devs = store.dispositivos()
+    devs['eb000000000000000novo1'] = dispositivo_base(id='eb000000000000000novo1', nome='Novo', canais=[
+        {'dp': '1', 'codigo': 'switch_1', 'nome': '', 'tipo': 'luz'}])
+    store.salvar_dispositivos(devs)
+    alvos = cliente.get('/api/atalhos').get_json()['atalhos'][0]['alvos']
+    assert 'eb000000000000000novo1|1' in alvos and a['id']
+
+
+# ---------- tomada com medição, IP manual e versão ----------
+
+class TomadaFalsa(DispositivoFalso):
+    """Só responde na versão certa; registra qualquer comando recebido."""
+    def __init__(self, versao_certa='3.5', **kw):
+        super().__init__({'1': True, '18': 2539, '19': 2596, '20': 1160}, **kw)
+        self.versao_certa = versao_certa
+        self.versao = None
+        self.comandos = []
+
+    def status(self):
+        if self.versao != self.versao_certa:
+            return {'Error': 'Check device key or version', 'Err': '914'}
+        return super().status()
+
+    def set_value(self, dp, valor):
+        self.comandos.append((dp, valor))
+        return super().set_value(dp, valor)
+
+
+def tomada_base(**extra):
+    d = dispositivo_base(id='eb0000000000000tomada1', nome='Tomada', categoria='cz', ip='', versao='',
+                         canais=[{'dp': '1', 'codigo': 'switch_1', 'nome': '', 'tipo': 'tomada'}],
+                         medidas={'potencia': {'dp': '19', 'escala': 1, 'unidade': 'W'},
+                                  'corrente': {'dp': '18', 'escala': 0, 'unidade': 'mA'},
+                                  'tensao': {'dp': '20', 'escala': 1, 'unidade': 'V'}})
+    d.update(extra)
+    return d
+
+
+def test_descobre_versao_so_com_leitura(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({'eb0000000000000tomada1': tomada_base(ip_manual='10.0.0.31')})
+    falsa = TomadaFalsa('3.5')
+
+    def fabrica(dev):
+        falsa.versao = dev['versao']
+        return falsa
+    ctl = Controle(store, fabrica=fabrica)
+    e = ctl.estado('eb0000000000000tomada1')
+    assert e['online'] and e['canais'] == {'1': True}
+    assert falsa.comandos == []                                   # nenhum comando para descobrir a versão
+    assert store.dispositivo('eb0000000000000tomada1')['versao'] == '3.5'
+    assert e['medidas'] == {'potencia': {'valor': 259.6, 'unidade': 'W'},
+                            'corrente': {'valor': 2.539, 'unidade': 'A'},
+                            'tensao': {'valor': 116.0, 'unidade': 'V'}}
+
+
+def test_sem_ip_pede_ip_manual(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({'eb0000000000000tomada1': tomada_base()})
+    e = Controle(store, fabrica=lambda dev: pytest.fail('não deveria conectar')).estado('eb0000000000000tomada1')
+    assert e['online'] is False and 'IP' in e['erro']
+
+
+def test_patch_ip_manual(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({'eb0000000000000tomada1': tomada_base()})
+    app = create_app(config=Config(pasta_dados=str(tmp_path)),
+                     controle=Controle(store, fabrica=lambda dev: TomadaFalsa('')), iniciar_threads=False)
+    c = app.test_client()
+    assert c.patch('/api/dispositivos/eb0000000000000tomada1', json={'ip_manual': '999.1.1.1'}).status_code == 400
+    r = c.patch('/api/dispositivos/eb0000000000000tomada1', json={'ip_manual': '10.0.0.31'}).get_json()
+    assert r['ip'] == '10.0.0.31' and r['ip_manual'] == '10.0.0.31' and r['tem_medicao'] is True
+    # a descoberta não sobrescreve o IP manual
+    store.atualizar_rede('eb0000000000000tomada1', '10.0.0.99', '3.5')
+    assert c.get('/api/dispositivos?estado=0').get_json()['dispositivos'][0]['ip'] == '10.0.0.31'
+    assert c.patch('/api/dispositivos/eb0000000000000tomada1', json={'ip_manual': ''}).get_json()['ip'] == '10.0.0.99'
+
+
+def test_consumo_estimado(tmp_path):
+    store = Store(tmp_path)
+    store.salvar_dispositivos({'eb0000000000000tomada1': tomada_base(ip_manual='10.0.0.31', versao='3.5')})
+    falsa = TomadaFalsa('3.5')
+    falsa.versao = '3.5'
+    t = [datetime(2026, 11, 30, 21, 0, 0)]
+    mon = Monitor(store, Controle(store, fabrica=lambda dev: falsa), relogio=lambda: t[0])
+    mon.ler()
+    for _ in range(12):                 # 12 leituras a cada 5 s, com ~259,6 W
+        t[0] += timedelta(seconds=5)
+        e = mon.ler(atualizar=False)['eb0000000000000tomada1']
+    assert e['energia_hoje_kwh'] == round(259.6 * 60 / 3600 / 1000, 3)   # 1 minuto a 259,6 W
+    assert store.consumo()['eb0000000000000tomada1']['2026-11-30'] > 0
