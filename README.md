@@ -35,6 +35,12 @@ Por trás:
 
 A chave local muda toda vez que um dispositivo é pareado de novo no app. Depois de parear, rode a sincronização outra vez.
 
+## Tablet
+
+Em `/tablet` fica uma versão só de controle, para um tablet na horizontal em tela cheia: relógio, os atalhos no topo e um cartão por cômodo com botões grandes de toque. Os cartões se dividem em linhas para ocupar a tela toda sem rolagem, com os botões perto de quadrados, e o estado se atualiza a cada 5 segundos. Não tem edição: nomes, tipos, atalhos e rotinas continuam no painel principal. Desligar uma tomada pede confirmação, como no painel.
+
+O botão **Tela cheia** esconde as barras do navegador. Para abrir sempre assim, adicione a página à tela inicial: ela já vem configurada para abrir em tela cheia, na horizontal.
+
 ## Configuração
 
 1. Crie um projeto na plataforma de desenvolvedor da Tuya (Cloud → Development), do tipo Smart Home, no mesmo data center da sua conta.
@@ -101,6 +107,7 @@ Todas as respostas são JSON. O `estado` de cada dispositivo traz `status` (`onl
 | `GET` | `/api/config` | Configurações do painel (`tarifa_kwh`) |
 | `PUT` | `/api/config` | Salva a tarifa: `{"tarifa_kwh": 0.95}` (aceita vírgula) |
 | `GET` | `/api/diagnostico` | Quantas vezes cada conexão foi aberta desde que o serviço subiu |
+| `GET` | `/tablet` | Página de controle para tablet |
 | `GET` | `/health` | Verificação de saúde |
 
 `acao` do atalho: `ligar`, `desligar` ou `alternar`. Botões são identificados como `<id do dispositivo>|<dp>`.

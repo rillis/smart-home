@@ -569,3 +569,12 @@ def test_tarifa_e_consumo_por_dia(tmp_path):
     assert r['media_kwh'] == 5.0 and r['media_so_parcial'] is False   # média só dos dias inteiros
     assert r['projecao_30_kwh'] == 150.0 and r['projecao_30_custo'] == 142.5
     assert c.get('/api/consumo/naoexiste').status_code == 404
+
+
+def test_pagina_do_tablet(ambiente):
+    cliente, _, _ = ambiente
+    r = cliente.get('/tablet')
+    assert r.status_code == 200 and b'tablet.js' in r.data
+    m = cliente.get('/tablet.webmanifest')
+    assert m.mimetype == 'application/manifest+json'
+    assert m.get_json()['start_url'] == '/tablet' and m.get_json()['display'] == 'fullscreen'

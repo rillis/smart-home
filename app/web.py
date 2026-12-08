@@ -1,5 +1,6 @@
 import atexit
 import ipaddress
+import json
 import logging
 from datetime import timedelta
 
@@ -78,6 +79,19 @@ def create_app(config=None, controle=None, iniciar_threads=True):
     @app.get('/')
     def index():
         return render_template('index.html')
+
+    @app.get('/tablet')
+    def tablet():
+        return render_template('tablet.html')
+
+    @app.get('/tablet.webmanifest')
+    def manifesto_tablet():
+        # "adicionar à tela inicial" abre direto em tela cheia, na horizontal
+        return app.response_class(json.dumps({
+            'name': 'Casa', 'short_name': 'Casa', 'start_url': '/tablet', 'scope': '/tablet',
+            'display': 'fullscreen', 'orientation': 'landscape',
+            'background_color': '#030712', 'theme_color': '#030712',
+        }, ensure_ascii=False), mimetype='application/manifest+json')
 
     # dispositivos
 
