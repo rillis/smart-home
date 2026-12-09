@@ -13,6 +13,11 @@
     <script src="{{ url_for('static', filename='tailwind.js') }}"></script>
     <style>
         html, body { height: 100%; overflow: hidden; }
+        /* tudo é medido em rem: a página foi desenhada para 1280x800 (16px) e escala inteira com a tela,
+           pela dimensão que limitar primeiro (largura ou altura) */
+        html { font-size: min(1.25vw, 2vh); font-size: min(1.25vw, 2dvh); }
+        @media (orientation: portrait) { html { font-size: min(2vw, 1.25vh); font-size: min(2vw, 1.25dvh); } }
+        #tela { padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left)); }
         body { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
         .canal:active:not(:disabled) { transform: scale(.96); }
         .pulsar { animation: pulsar 1s ease-in-out infinite; }
@@ -22,7 +27,7 @@
 <body class="bg-gray-950 text-gray-100 font-sans">
 <div class="pointer-events-none fixed inset-x-0 top-0 h-64 bg-gradient-to-b from-blue-500/10 via-emerald-500/5 to-transparent"></div>
 
-<div class="relative h-full flex flex-col gap-4 p-5">
+<div id="tela" class="relative h-full flex flex-col gap-4">
 
     <header class="flex items-center gap-6 shrink-0">
         <div class="shrink-0">

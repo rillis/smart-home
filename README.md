@@ -37,7 +37,7 @@ A chave local muda toda vez que um dispositivo é pareado de novo no app. Depois
 
 ## Tablet
 
-Em `/tablet` fica uma versão só de controle, para um tablet na horizontal em tela cheia: relógio, os atalhos no topo e um cartão por cômodo com botões grandes de toque. Os cartões se dividem em linhas para ocupar a tela toda sem rolagem, com os botões perto de quadrados, e o estado se atualiza a cada 5 segundos. Não tem edição: nomes, tipos, atalhos e rotinas continuam no painel principal. Desligar uma tomada pede confirmação, como no painel.
+Em `/tablet` fica uma versão só de controle, para um tablet na horizontal em tela cheia: relógio, os atalhos no topo e um cartão por cômodo com botões grandes de toque. A página foi desenhada para 1280×800 e escala inteira com a tela, como uma imagem: num celular deitado fica tudo menor, mas nas mesmas proporções. Os cartões se dividem em linhas para ocupar a tela toda sem rolagem, com os botões perto de quadrados, e o estado se atualiza a cada 5 segundos. Não tem edição: nomes, tipos, atalhos e rotinas continuam no painel principal. Desligar uma tomada pede confirmação, como no painel.
 
 O botão **Tela cheia** esconde as barras do navegador. Para abrir sempre assim, adicione a página à tela inicial: ela já vem configurada para abrir em tela cheia, na horizontal.
 

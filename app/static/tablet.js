@@ -78,7 +78,7 @@ function renderAtalhos() {
     $('atalhos').innerHTML = atalhos.map((a) => {
         const rodando = executando.has(a.id);
         return `<button data-atalho="${esc(a.id)}" ${rodando ? 'disabled' : ''}
-            class="flex items-center gap-2.5 px-4 py-3 text-base xl:px-5 xl:py-3.5 xl:text-lg rounded-2xl border border-gray-700 bg-gray-800/80 font-semibold whitespace-nowrap active:border-blue-500 active:bg-gray-700 transition ${rodando ? 'pulsar' : ''}">
+            class="flex items-center gap-3 px-5 py-3.5 text-lg rounded-2xl border border-gray-700 bg-gray-800/80 font-semibold whitespace-nowrap active:border-blue-500 active:bg-gray-700 transition ${rodando ? 'pulsar' : ''}">
             <span class="text-2xl leading-none">${esc(a.icone || '⚡')}</span>${esc(a.nome)}</button>`;
     }).join('');
 }
@@ -202,7 +202,7 @@ function renderDispositivos() {
         $('comodos').innerHTML = dividirEmLinhas(com, numeroLinhas(total))
             .map((linha) => {
                 const colunas = linha.map((d) => `minmax(0, ${d.canais.length}fr)`).join(' ');
-                return `<div class="flex-1 min-h-[150px] grid gap-3" style="grid-template-columns: ${colunas}">${linha.map(cartao).join('')}</div>`;
+                return `<div class="flex-1 min-h-0 grid gap-3" style="grid-template-columns: ${colunas}">${linha.map(cartao).join('')}</div>`;
             }).join('');
     }
     statusGeral();
